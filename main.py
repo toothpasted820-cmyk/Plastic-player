@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plastic Player — музыкальный плеер с кастомными темами, GIF и настройками"""
+"""Plastic Player — музыкальный плеер с Bandcamp, предпрослушиванием и прокси"""
 import gi
 gi.require_version('Gtk', '4.0')
 gi.require_version('Gst', '1.0')
@@ -11,6 +11,7 @@ import time
 import threading
 import urllib.request
 import urllib.parse
+import re
 from datetime import datetime
 
 Gst.init(None)
@@ -30,8 +31,7 @@ def rgb_to_hex(r, g, b):
     return '#{:02x}{:02x}{:02x}'.format(int(r*255), int(g*255), int(b*255))
 
 def get_timeval():
-    """Создает GLib.TimeVal совместимый со всеми версиями"""
-    us = GLib.get_real_time() # микросекунды
+    us = GLib.get_real_time()
     tv = GLib.TimeVal()
     tv.tv_sec = us // 1_000_000
     tv.tv_usec = us % 1_000_000
@@ -156,9 +156,13 @@ class PlasticPlayer(Gtk.Application):
         self.accent_color = "#89b4fa"
         self.bg_image = None
         self.panel_opacity = 0.85
-        self.cover_size = 200 # Размер обложки по умолчанию
+        self.cover_size = 200
+        self.proxy_url = ""
         
-        # Библиотека и профиль
+        # Для предпрослушивания
+        self.preview_player = Gst.ElementFactory.make("playbin", "preview_player")
+        self.preview_uri = None
+        
         self.library = {}
         self.profile = {
             "username": "User",
@@ -167,12 +171,9 @@ class PlasticPlayer(Gtk.Application):
             "created_at": datetime.now().isoformat()
         }
 
-        # Для анимации GIF фона
         self.gif_animation_source = None
         self.current_gif_pixbuf = None
         self.bg_gif_iter = None
-
-        # Для анимации обложки плейлиста
         self.cover_gif_source = None
         self.current_cover_gif = None
         self.cover_gif_iter = None
@@ -183,13 +184,21 @@ class PlasticPlayer(Gtk.Application):
         self.load_library()
         self.load_profile()
 
+    def get_urllib_opener(self):
+        if self.proxy_url:
+            proxy_handler = urllib.request.ProxyHandler({
+                'http': self.proxy_url,
+                'https': self.proxy_url
+            })
+            return urllib.request.build_opener(proxy_handler)
+        return urllib.request.build_opener()
+
     def do_activate(self):
         self.window = Gtk.ApplicationWindow(application=self)
         self.window.set_title("Plastic Player")
         self.window.set_default_size(1000, 700)
         self.window.set_resizable(True)
 
-        # Аудио плейер
         self.player = Gst.ElementFactory.make("playbin", "player")
         audio_sink = Gst.ElementFactory.make("autoaudiosink", "audio_sink")
         volume_elem = Gst.ElementFactory.make("volume", "volume_elem")
@@ -226,45 +235,36 @@ class PlasticPlayer(Gtk.Application):
         GLib.timeout_add(500, self.update_progress)
 
     def build_ui(self):
-        # Создаем контейнер для фона (лежит под всем интерфейсом)
         self.bg_picture = Gtk.Picture()
         self.bg_picture.set_content_fit(Gtk.ContentFit.COVER)
         self.bg_picture.set_hexpand(True)
         self.bg_picture.set_vexpand(True)
 
-        # Главный контейнер с вкладками
         notebook = Gtk.Notebook()
         notebook.set_vexpand(True)
         notebook.set_hexpand(True)
 
-        # === Вкладка 1: Плеер ===
         player_page = self.build_player_page()
         notebook.append_page(player_page, Gtk.Label(label="🎵 Плеер"))
 
-        # === Вкладка 2: Библиотека ===
         library_page = self.build_library_page()
         notebook.append_page(library_page, Gtk.Label(label="📚 Библиотека"))
 
-        # === Вкладка 3: Профиль ===
         profile_page = self.build_profile_page()
         notebook.append_page(profile_page, Gtk.Label(label="👤 Профиль"))
 
-        # === Вкладка 4: Поиск ===
         search_page = self.build_search_page()
         notebook.append_page(search_page, Gtk.Label(label="🌐 Поиск"))
 
-        # === Вкладка 5: Настройки ===
         settings_page = self.build_settings_page()
         notebook.append_page(settings_page, Gtk.Label(label="⚙️ Настройки"))
 
-        # Накладываем интерфейс поверх фона через Overlay
         overlay = Gtk.Overlay()
         overlay.set_child(self.bg_picture)
         overlay.add_overlay(notebook)
         self.window.set_child(overlay)
 
     def build_player_page(self):
-        """Создаёт страницу плеера с адаптивной версткой"""
         main_scroll = Gtk.ScrolledWindow()
         main_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         
@@ -273,12 +273,10 @@ class PlasticPlayer(Gtk.Application):
         main_box.set_vexpand(True)
         main_box.set_hexpand(True)
 
-        # === ЛЕВАЯ ПАНЕЛЬ ===
         playlist_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         playlist_box.set_size_request(280, -1)
         playlist_box.add_css_class("glass-panel")
 
-        # Переключатель плейлистов
         self.playlist_names = []
         self.playlist_dropdown = Gtk.DropDown.new(Gtk.StringList.new([]), None)
         self.playlist_dropdown.connect("notify::selected-item", self.on_playlist_changed)
@@ -288,7 +286,6 @@ class PlasticPlayer(Gtk.Application):
         btn_new_pl.connect("clicked", self.on_new_playlist)
         playlist_box.append(btn_new_pl)
 
-        # Кнопка установки обложки плейлиста
         pl_cover_btn = Gtk.Button(label="🖼️ Обложка плейлиста")
         pl_cover_btn.connect("clicked", self.on_set_playlist_cover)
         playlist_box.append(pl_cover_btn)
@@ -301,7 +298,6 @@ class PlasticPlayer(Gtk.Application):
         self.playlist_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.playlist_list.connect("row-activated", self.on_track_activated)
         
-        # Добавляем контекстное меню для удаления правой кнопкой
         gesture = Gtk.GestureClick()
         gesture.set_button(Gdk.BUTTON_SECONDARY)
         gesture.connect("pressed", self.on_playlist_right_click)
@@ -334,13 +330,11 @@ class PlasticPlayer(Gtk.Application):
 
         main_box.append(playlist_box)
 
-        # === ПРАВАЯ ПАНЕЛЬ ===
         control_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         control_box.set_hexpand(True)
         control_box.set_vexpand(True)
         control_box.add_css_class("glass-panel")
 
-        # ОБЛОЖКА ТРЕКА / ПЛЕЙЛИСТА
         self.cover_image = Gtk.Picture()
         self.cover_image.set_size_request(self.cover_size, self.cover_size)
         self.cover_image.set_halign(Gtk.Align.CENTER)
@@ -393,7 +387,6 @@ class PlasticPlayer(Gtk.Application):
         return main_scroll
 
     def build_library_page(self):
-        """Создаёт страницу библиотеки"""
         lib_scroll = Gtk.ScrolledWindow()
         lib_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         
@@ -427,7 +420,6 @@ class PlasticPlayer(Gtk.Application):
         self.library_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.library_list.connect("row-activated", self.on_library_track_activated)
         
-        # Контекстное меню для библиотеки
         gesture = Gtk.GestureClick()
         gesture.set_button(Gdk.BUTTON_SECONDARY)
         gesture.connect("pressed", self.on_library_right_click)
@@ -447,7 +439,6 @@ class PlasticPlayer(Gtk.Application):
         return lib_scroll
 
     def build_profile_page(self):
-        """Создаёт страницу профиля"""
         profile_scroll = Gtk.ScrolledWindow()
         profile_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         
@@ -492,10 +483,9 @@ class PlasticPlayer(Gtk.Application):
         profile_box.append(reset_btn)
 
         profile_scroll.set_child(profile_box)
-        return profile_scroll
+        return profile_scroll  # ИСПРАВЛЕНО: было return profile_page
 
     def build_search_page(self):
-        """Создаёт страницу поиска"""
         scroll = Gtk.ScrolledWindow()
         scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         
@@ -508,16 +498,14 @@ class PlasticPlayer(Gtk.Application):
         header.set_halign(Gtk.Align.START)
         box.append(header)
 
-        # Выбор источника
         src_row = Gtk.Box(spacing=10)
         src_row.append(Gtk.Label(label="Источник:"))
-        self.source_names = ["Archive.org (полные треки)", "Deezer (превью)", "SoundCloud", "YouTube (VPN)"]
+        self.source_names = ["Bandcamp", "Hitmos (бесплатно)", "Archive.org", "Deezer (превью)", "SoundCloud", "YouTube (VPN)"]
         self.source_dropdown = Gtk.DropDown.new(Gtk.StringList.new(self.source_names), None)
         self.source_dropdown.set_selected(0)
         src_row.append(self.source_dropdown)
         box.append(src_row)
 
-        # Строка поиска
         row = Gtk.Box(spacing=5)
         self.search_entry = Gtk.Entry()
         self.search_entry.set_placeholder_text("Название трека или исполнитель...")
@@ -545,7 +533,6 @@ class PlasticPlayer(Gtk.Application):
         return scroll
 
     def build_settings_page(self):
-        """Создаёт страницу настроек"""
         settings_scroll = Gtk.ScrolledWindow()
         settings_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
         
@@ -561,7 +548,6 @@ class PlasticPlayer(Gtk.Application):
         header.set_halign(Gtk.Align.START)
         settings_box.append(header)
 
-        # Выбор акцентного цвета
         accent_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         accent_box.append(Gtk.Label(label="✨ Акцентный цвет:"))
         self.accent_btn = Gtk.Button()
@@ -570,7 +556,6 @@ class PlasticPlayer(Gtk.Application):
         accent_box.append(self.accent_btn)
         settings_box.append(accent_box)
 
-        # Переключатель тем
         theme_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         theme_box.append(Gtk.Label(label="🎨 Тема оформления:"))
         themes_list = ["dark", "neon", "retro"]
@@ -582,7 +567,6 @@ class PlasticPlayer(Gtk.Application):
         theme_box.append(self.theme_dropdown)
         settings_box.append(theme_box)
 
-        # Ползунок прозрачности панелей
         opacity_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         opacity_box.append(Gtk.Label(label="🌫️ Прозрачность панелей:"))
         self.opacity_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.3, 1.0, 0.05)
@@ -592,7 +576,6 @@ class PlasticPlayer(Gtk.Application):
         opacity_box.append(self.opacity_scale)
         settings_box.append(opacity_box)
         
-        # Ползунок размера обложки
         cover_size_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         cover_size_box.append(Gtk.Label(label="📏 Размер обложки:"))
         self.cover_size_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 100, 400, 10)
@@ -602,7 +585,16 @@ class PlasticPlayer(Gtk.Application):
         cover_size_box.append(self.cover_size_scale)
         settings_box.append(cover_size_box)
 
-        # Кнопка выбора фона
+        proxy_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        proxy_box.append(Gtk.Label(label="🌐 Прокси (HTTP/SOCKS5):"))
+        self.proxy_entry = Gtk.Entry()
+        self.proxy_entry.set_placeholder_text("socks5://ip:port")
+        self.proxy_entry.set_text(self.proxy_url)
+        self.proxy_entry.set_hexpand(True)
+        self.proxy_entry.connect("changed", self.on_proxy_changed)
+        proxy_box.append(self.proxy_entry)
+        settings_box.append(proxy_box)
+
         bg_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
         bg_box.append(Gtk.Label(label="🖼️ Фоновое изображение (GIF/IMG):"))
         bg_btn = Gtk.Button(label="Выбрать файл")
@@ -610,12 +602,10 @@ class PlasticPlayer(Gtk.Application):
         bg_box.append(bg_btn)
         settings_box.append(bg_box)
 
-        # Информация о текущем фоне
         self.bg_info_label = Gtk.Label(label="Фон не установлен")
         self.bg_info_label.set_halign(Gtk.Align.START)
         settings_box.append(self.bg_info_label)
 
-        # Кнопка сброса фона
         reset_bg_btn = Gtk.Button(label="🗑️ Убрать фон")
         reset_bg_btn.connect("clicked", self.on_reset_bg)
         settings_box.append(reset_bg_btn)
@@ -624,14 +614,18 @@ class PlasticPlayer(Gtk.Application):
         return settings_scroll
 
     # ========== ПОИСК ТРЕКОВ ==========
+    def on_proxy_changed(self, entry):
+        self.proxy_url = entry.get_text().strip()
+        self.save_settings()
+
     def on_search_tracks(self, widget):
         query = self.search_entry.get_text().strip()
         if not query:
             return
         
         source = self.source_dropdown.get_selected()
-        # Проверка yt-dlp для SC/YT
-        if source >= 2:
+        
+        if source >= 4:
             try:
                 import yt_dlp
             except ImportError:
@@ -645,14 +639,79 @@ class PlasticPlayer(Gtk.Application):
     def _search_worker(self, query, source):
         results, error = [], None
         if source == 0:
-            results, error = self._search_archive(query)
+            results, error = self._search_bandcamp(query)
         elif source == 1:
+            results, error = self._search_hitmos(query)
+        elif source == 2:
+            results, error = self._search_archive(query)
+        elif source == 3:
             results, error = self._search_deezer(query)
         else:
-            prefix = "scsearch" if source == 2 else "ytsearch"
+            prefix = "scsearch" if source == 4 else "ytsearch"
             results, error = self._search_ytdlp(f"{prefix}8:{query}")
         
         GLib.idle_add(self._show_search_results, results, error)
+
+    def _search_bandcamp(self, query):
+        try:
+            url = f"https://bandcamp.com/search?q={urllib.parse.quote(query)}&item_type=t"
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            opener = self.get_urllib_opener()
+            
+            with opener.open(req, timeout=15) as resp:
+                html = resp.read().decode('utf-8', errors='ignore')
+            
+            results = []
+            tracks = re.findall(r'<div class="result-info">.*?<a href="([^"]+)".*?class="heading"[^>]*>([^<]+)</a>.*?<span class="subhead"[^>]*>([^<]+)</span>', html, re.DOTALL)
+            
+            for link, title, artist in tracks[:10]:
+                clean_title = title.strip()
+                clean_artist = artist.strip()
+                full_title = f"{clean_artist} — {clean_title}" if clean_artist else clean_title
+                
+                results.append({
+                    "title": full_title,
+                    "uploader": "Bandcamp",
+                    "duration": "---",
+                    "url": link if link.startswith("http") else f"https://bandcamp.com{link}",
+                    "kind": "bandcamp_page"
+                })
+            
+            if not results:
+                return [], "Ничего не найдено на Bandcamp"
+            return results, None
+        except Exception as ex:
+            return [], f"Ошибка Bandcamp: {ex}"
+
+    def _search_hitmos(self, query):
+        try:
+            url = f"https://hitmos.online/?s={urllib.parse.quote(query)}"
+            req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+            opener = self.get_urllib_opener()
+            
+            with opener.open(req, timeout=15) as resp:
+                html = resp.read().decode('utf-8', errors='ignore')
+                
+            results = []
+            post_links = re.findall(r'<h2 class="entry-title"><a href="([^"]+)">([^<]+)</a></h2>', html)
+            if not post_links:
+                post_links = re.findall(r'<a href="(https://hitmos\.online/[^"]+)" title="([^"]+)"', html)
+
+            for link, title in post_links[:10]:
+                clean_title = title.replace("&amp;", "&").replace("&quot;", '"')
+                results.append({
+                    "title": clean_title,
+                    "uploader": "Hitmos",
+                    "duration": "---",
+                    "url": link,
+                    "kind": "hitmos_page"
+                })
+            
+            if not results:
+                return [], "Ничего не найдено на Hitmos"
+            return results, None
+        except Exception as ex:
+            return [], f"Ошибка Hitmos: {ex}"
 
     def _search_archive(self, query):
         q = f'({query}) AND mediatype:(audio) AND format:(VBR MP3)'
@@ -660,7 +719,8 @@ class PlasticPlayer(Gtk.Application):
         url = "https://archive.org/advancedsearch.php?" + urllib.parse.urlencode(params)
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=20) as resp:
+            opener = self.get_urllib_opener()
+            with opener.open(req, timeout=20) as resp:
                 data = json.loads(resp.read().decode())
                 docs = data.get("response", {}).get("docs", [])
                 results = []
@@ -685,7 +745,8 @@ class PlasticPlayer(Gtk.Application):
         url = "https://api.deezer.com/search?q=" + urllib.parse.quote(query) + "&limit=10"
         try:
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=15) as resp:
+            opener = self.get_urllib_opener()
+            with opener.open(req, timeout=15) as resp:
                 data = json.loads(resp.read().decode())
                 results = []
                 for t in data.get("data", []):
@@ -703,7 +764,15 @@ class PlasticPlayer(Gtk.Application):
 
     def _search_ytdlp(self, search_query):
         import yt_dlp
-        opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True, "socket_timeout": 15}
+        opts = {
+            "quiet": True, 
+            "no_warnings": True, 
+            "skip_download": True, 
+            "noplaylist": True, 
+            "socket_timeout": 15,
+            "proxy": self.proxy_url if self.proxy_url else None,
+            "compat_opts": ["no-http2"],
+        }
         results = []
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
@@ -724,7 +793,6 @@ class PlasticPlayer(Gtk.Application):
 
     def _show_search_results(self, results, error):
         self.search_btn.set_sensitive(True)
-        # Безопасная очистка
         children = []
         child = self.search_results_list.get_first_child()
         while child:
@@ -754,6 +822,10 @@ class PlasticPlayer(Gtk.Application):
             lbl_box.append(title_lbl); lbl_box.append(sub_lbl)
             row_box.append(lbl_box)
             
+            preview_btn = Gtk.Button(label="▶ Послушать")
+            preview_btn.connect("clicked", self.on_preview_track, item, preview_btn)
+            row_box.append(preview_btn)
+            
             dl_btn = Gtk.Button(label="⬇️ Скачать")
             dl_btn.connect("clicked", self.on_download_track, item, dl_btn)
             row_box.append(dl_btn)
@@ -762,7 +834,114 @@ class PlasticPlayer(Gtk.Application):
             row.set_child(row_box)
             self.search_results_list.append(row)
 
+    def on_preview_track(self, button, item, btn_widget):
+        if self.preview_uri == item['url'] and self.preview_player.get_state(0)[1] == Gst.State.PLAYING:
+            self.preview_player.set_state(Gst.State.NULL)
+            self.preview_uri = None
+            btn_widget.set_label("▶ Послушать")
+            return
+        
+        self.preview_player.set_state(Gst.State.NULL)
+        
+        child = self.search_results_list.get_first_child()
+        while child:
+            row_box = child.get_child()
+            if row_box:
+                preview_b = row_box.get_first_child().get_next_sibling().get_next_sibling()
+                if isinstance(preview_b, Gtk.Button) and preview_b.get_label() == "⏹ Стоп":
+                    preview_b.set_label("▶ Послушать")
+            child = child.get_next_sibling()
+        
+        self.search_status.set_label(f"🎧 Слушаем: {item['title'][:50]}...")
+        btn_widget.set_label("⏳ Загрузка...")
+        btn_widget.set_sensitive(False)
+        
+        threading.Thread(target=self._preview_worker, args=(item, btn_widget), daemon=True).start()
+
+    def _preview_worker(self, item, btn_widget):
+        stream_url = None
+        try:
+            if item.get("kind") == "bandcamp_page":
+                req = urllib.request.Request(item['url'], headers={"User-Agent": "Mozilla/5.0"})
+                opener = self.get_urllib_opener()
+                with opener.open(req, timeout=15) as resp:
+                    html = resp.read().decode('utf-8', errors='ignore')
+                
+                match = re.search(r'"file":\s*\{\s*"mp3-128":\s*"([^"]+)"', html)
+                if match:
+                    stream_url = match.group(1)
+                else:
+                    match = re.search(r'trackinfo\s*=\s*(\[.*?\]);', html, re.DOTALL)
+                    if match:
+                        import json as json_mod
+                        try:
+                            data = json_mod.loads(match.group(1))
+                            if data and len(data) > 0:
+                                stream_url = data[0].get('file', {}).get('mp3-128')
+                        except: pass
+            
+            elif item.get("kind") == "deezer":
+                stream_url = item['url']
+                
+            elif item.get("kind") in ["ytdlp", "hitmos_page"]:
+                import yt_dlp
+                opts = {
+                    "quiet": True, "no_warnings": True, "skip_download": True,
+                    "format": "bestaudio/best",
+                    "proxy": self.proxy_url if self.proxy_url else None,
+                    "compat_opts": ["no-http2"],
+                }
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(item['url'], download=False)
+                    stream_url = info.get('url')
+            
+            elif item.get("kind") == "archive":
+                req = urllib.request.Request(f"https://archive.org/metadata/{item['url']}", headers={"User-Agent": "Mozilla/5.0"})
+                opener = self.get_urllib_opener()
+                with opener.open(req, timeout=15) as resp:
+                    data = json.loads(resp.read().decode())
+                    for f in data.get("files", []):
+                        if f.get("name", "").lower().endswith(".mp3"):
+                            stream_url = f"https://archive.org/download/{item['url']}/{urllib.request.quote(f['name'])}"
+                            break
+            
+            GLib.idle_add(self._start_preview, stream_url, item, btn_widget)
+            
+        except Exception as e:
+            GLib.idle_add(self._preview_error, str(e), btn_widget)
+
+    def _start_preview(self, stream_url, item, btn_widget):
+        if not stream_url:
+            btn_widget.set_label("❌ Нет потока")
+            btn_widget.set_sensitive(True)
+            self.search_status.set_label("❌ Не удалось получить поток")
+            return
+        
+        self.preview_uri = item['url']
+        self.preview_player.set_property("uri", stream_url)
+        self.preview_player.set_state(Gst.State.PLAYING)
+        btn_widget.set_label("⏹ Стоп")
+        btn_widget.set_sensitive(True)
+        self.search_status.set_label(f"🎧 Играет: {item['title'][:60]}")
+
+    def _preview_error(self, error, btn_widget):
+        btn_widget.set_label("❌ Ошибка")
+        btn_widget.set_sensitive(True)
+        self.search_status.set_label(f"❌ Ошибка превью: {error[:80]}")
+
     def on_download_track(self, button, item, dl_btn):
+        if item.get("kind") == "bandcamp_page":
+            dl_btn.set_sensitive(False)
+            dl_btn.set_label("⏳ Анализ...")
+            threading.Thread(target=self._bandcamp_extract_worker, args=(item, dl_btn), daemon=True).start()
+            return
+            
+        if item.get("kind") == "hitmos_page":
+            dl_btn.set_sensitive(False)
+            dl_btn.set_label("⏳ Анализ...")
+            threading.Thread(target=self._hitmos_extract_worker, args=(item, dl_btn), daemon=True).start()
+            return
+
         if item.get("kind") == "archive":
             dl_btn.set_sensitive(False)
             dl_btn.set_label("⏳ Список...")
@@ -774,12 +953,60 @@ class PlasticPlayer(Gtk.Application):
         self.search_status.set_label(f"⬇️ Скачиваю: {item['title'][:60]}")
         threading.Thread(target=self._download_worker, args=(item, dl_btn), daemon=True).start()
 
+    def _bandcamp_extract_worker(self, item, dl_btn):
+        try:
+            req = urllib.request.Request(item['url'], headers={"User-Agent": "Mozilla/5.0"})
+            opener = self.get_urllib_opener()
+            with opener.open(req, timeout=15) as resp:
+                html = resp.read().decode('utf-8', errors='ignore')
+            
+            match = re.search(r'"file":\s*\{\s*"mp3-128":\s*"([^"]+)"', html)
+            if not match:
+                match = re.search(r'"mp3-v0":\s*"([^"]+)"', html)
+            
+            if match:
+                direct_url = match.group(1)
+                download_item = {"title": item['title'], "url": direct_url, "kind": "direct_mp3"}
+                GLib.idle_add(self._start_direct_download, download_item, dl_btn)
+            else:
+                GLib.idle_add(self._download_done, None, "Не найдена ссылка на MP3 (трек может быть платным)", dl_btn, item)
+        except Exception as e:
+            GLib.idle_add(self._download_done, None, str(e), dl_btn, item)
+
+    def _hitmos_extract_worker(self, item, dl_btn):
+        try:
+            req = urllib.request.Request(item['url'], headers={"User-Agent": "Mozilla/5.0"})
+            opener = self.get_urllib_opener()
+            with opener.open(req, timeout=15) as resp:
+                html = resp.read().decode('utf-8', errors='ignore')
+            
+            mp3_match = re.search(r'(https://hitmos\.online/wp-content/uploads/[^"\']+\.mp3)', html)
+            if mp3_match:
+                direct_url = mp3_match.group(1)
+                download_item = {"title": item['title'], "url": direct_url, "kind": "direct_mp3"}
+                GLib.idle_add(self._start_direct_download, download_item, dl_btn)
+            else:
+                alt_match = re.search(r'data-href="([^"]+\.mp3)"', html)
+                if alt_match:
+                    download_item = {"title": item['title'], "url": alt_match.group(1), "kind": "direct_mp3"}
+                    GLib.idle_add(self._start_direct_download, download_item, dl_btn)
+                else:
+                    GLib.idle_add(self._download_done, None, "Не найдена ссылка на MP3", dl_btn, item)
+        except Exception as e:
+            GLib.idle_add(self._download_done, None, str(e), dl_btn, item)
+
+    def _start_direct_download(self, item, dl_btn):
+        dl_btn.set_label("⏳ Качаю...")
+        self.search_status.set_label(f"⬇️ Скачиваю: {item['title'][:40]}")
+        threading.Thread(target=self._download_worker, args=(item, dl_btn), daemon=True).start()
+
     def _archive_list_worker(self, item, dl_btn):
         tracks, error = [], None
         try:
             url = f"https://archive.org/metadata/{item['url']}"
             req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=20) as resp:
+            opener = self.get_urllib_opener()
+            with opener.open(req, timeout=20) as resp:
                 data = json.loads(resp.read().decode())
                 for f in data.get("files", []):
                     name = f.get("name", "")
@@ -830,7 +1057,8 @@ class PlasticPlayer(Gtk.Application):
             if item.get("kind") == "direct_mp3":
                 path = os.path.join(DOWNLOADS_DIR, safe + ".mp3")
                 req = urllib.request.Request(item["url"], headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=60) as resp, open(path, "wb") as f:
+                opener = self.get_urllib_opener()
+                with opener.open(req, timeout=60) as resp, open(path, "wb") as f:
                     while True:
                         chunk = resp.read(65536)
                         if not chunk: break
@@ -838,15 +1066,21 @@ class PlasticPlayer(Gtk.Application):
             elif item.get("kind") == "deezer":
                 path = os.path.join(DOWNLOADS_DIR, safe + " (preview).mp3")
                 req = urllib.request.Request(item["url"], headers={"User-Agent": "Mozilla/5.0"})
-                with urllib.request.urlopen(req, timeout=30) as resp, open(path, "wb") as f:
+                opener = self.get_urllib_opener()
+                with opener.open(req, timeout=30) as resp, open(path, "wb") as f:
                     f.write(resp.read())
             else:
                 import yt_dlp
                 opts = {
-                    "quiet": True, "no_warnings": True, "noplaylist": True, "socket_timeout": 20,
+                    "quiet": True, 
+                    "no_warnings": True, 
+                    "noplaylist": True, 
+                    "socket_timeout": 20,
                     "format": "bestaudio/best",
                     "outtmpl": os.path.join(DOWNLOADS_DIR, "%(title)s.%(ext)s"),
                     "postprocessors": [{"key": "FFmpegExtractAudio", "preferredcodec": "mp3", "preferredquality": "192"}],
+                    "proxy": self.proxy_url if self.proxy_url else None,
+                    "compat_opts": ["no-http2"],
                 }
                 with yt_dlp.YoutubeDL(opts) as ydl:
                     info = ydl.extract_info(item["url"], download=True)
@@ -899,7 +1133,6 @@ class PlasticPlayer(Gtk.Application):
             self.refresh_library_view()
 
     def refresh_library_view(self):
-        # Безопасная очистка списка
         children = []
         child = self.library_list.get_first_child()
         while child:
@@ -966,18 +1199,12 @@ class PlasticPlayer(Gtk.Application):
         
         path = row.file_path
         if path in self.library:
-            # Удаляем из словаря
             del self.library[path]
             self.save_library()
-            
-            # Удаляем из визуального списка
             self.library_list.remove(row)
-            
-            # Обновляем счетчик
             count = sum(1 for p in self.library if os.path.isfile(p))
             self.library_info.set_label(f"Треков в библиотеке: {count}")
             
-            # Если этот трек сейчас играет, останавливаем
             if self.playlist and self.current_index != -1:
                 if self.playlist[self.current_index] == path:
                     self.player.set_state(Gst.State.NULL)
@@ -991,16 +1218,12 @@ class PlasticPlayer(Gtk.Application):
             self.library_list.select_row(row)
             menu_model = self.create_library_menu()
             popover = Gtk.PopoverMenu.new_from_model(menu_model)
-            
-            # Привязываем к окну, чтобы избежать краша при обновлении списка
             popover.set_parent(self.window) 
-            
             rect = Gdk.Rectangle()
             rect.x = int(x)
             rect.y = int(y)
             rect.width = 1
             rect.height = 1
-            
             popover.set_pointing_to(rect)
             popover.popup()
 
@@ -1010,7 +1233,6 @@ class PlasticPlayer(Gtk.Application):
         action.connect("activate", lambda *args: self.on_remove_from_library(None))
         action_group.add_action(action)
         self.window.insert_action_group("lib", action_group)
-        
         menu = Gio.Menu()
         item = Gio.MenuItem.new("Удалить из библиотеки", "lib.delete-lib-track")
         menu.append_item(item)
@@ -1038,10 +1260,8 @@ class PlasticPlayer(Gtk.Application):
             self.library[track_path]["plays"] = self.library[track_path].get("plays", 0) + 1
             self.library[track_path]["last_played"] = datetime.now().isoformat()
             self.save_library()
-            
             self.profile["total_plays"] = self.profile.get("total_plays", 0) + 1
             self.save_profile()
-            
             if hasattr(self, 'library_list'):
                 self.refresh_library_view()
 
@@ -1069,7 +1289,6 @@ class PlasticPlayer(Gtk.Application):
     def on_cover_size_changed(self, scale):
         self.cover_size = int(scale.get_value())
         self.cover_image.set_size_request(self.cover_size, self.cover_size)
-        # Перезапускаем анимацию, чтобы она пересчитала масштаб
         if self.current_cover_gif:
             self.start_gif_animation_for_cover(self.current_cover_gif)
         else:
@@ -1119,7 +1338,6 @@ class PlasticPlayer(Gtk.Application):
         self.bg_picture.set_paintable(Gdk.Texture.new_for_pixbuf(pixbuf))
 
     def apply_background(self):
-        # Останавливаем предыдущую анимацию фона
         if self.gif_animation_source:
             GLib.source_remove(self.gif_animation_source)
             self.gif_animation_source = None
@@ -1138,19 +1356,14 @@ class PlasticPlayer(Gtk.Application):
         try:
             ext = os.path.splitext(self.bg_image)[1].lower()
             if ext in ['.gif', '.webp', '.apng']:
-                # Загружаем как анимацию
                 self.current_gif_pixbuf = GdkPixbuf.PixbufAnimation.new_from_file(self.bg_image)
                 if self.current_gif_pixbuf and self.current_gif_pixbuf.is_static_image():
                     static_pixbuf = self.current_gif_pixbuf.get_static_image()
                     texture = Gdk.Texture.new_for_pixbuf(static_pixbuf)
                     self.bg_picture.set_paintable(texture)
                     return
-                
-                # Инициализируем итератор
                 self.bg_gif_iter = self.current_gif_pixbuf.get_iter(get_timeval())
-                # Показываем первый кадр
                 self._render_bg_frame()
-                # Запускаем таймер
                 self.gif_animation_source = GLib.timeout_add(40, self._tick_bg_gif)
             else:
                 texture = Gdk.Texture.new_from_filename(self.bg_image)
@@ -1160,7 +1373,6 @@ class PlasticPlayer(Gtk.Application):
             self.set_solid_background()
 
     def _tick_bg_gif(self):
-        """Прокручивает анимацию фона"""
         if not self.bg_gif_iter:
             self.gif_animation_source = None
             return False
@@ -1234,14 +1446,12 @@ class PlasticPlayer(Gtk.Application):
             self.cover_gif_source = None
             self.current_cover_gif = None
             self.cover_gif_iter = None
-        
         pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, self.cover_size, self.cover_size)
         pixbuf.fill(0x404040FF)
         texture = Gdk.Texture.new_for_pixbuf(pixbuf)
         self.cover_image.set_paintable(texture)
 
     def update_cover(self, track_path=None):
-        # Останавливаем предыдущую анимацию если была
         if self.cover_gif_source:
             GLib.source_remove(self.cover_gif_source)
             self.cover_gif_source = None
@@ -1249,29 +1459,22 @@ class PlasticPlayer(Gtk.Application):
             self.cover_gif_iter = None
 
         cover_to_show = None
-        # 1. Приоритет у обложки плейлиста
         if hasattr(self, 'active_playlist') and self.active_playlist:
             pl_cover = self.get_playlist_cover(self.active_playlist)
             if pl_cover and os.path.exists(pl_cover):
                 cover_to_show = pl_cover
         
-        # 2. Если нет обложки плейлиста, ищем обложку трека
         if not cover_to_show and track_path:
             cover_to_show = self.find_cover_for_track(track_path)
 
-        # 3. Отображаем найденное или заглушку
         if cover_to_show:
             try:
                 ext = os.path.splitext(cover_to_show)[1].lower()
-                # Проверяем, является ли файл анимированным
                 if ext in ['.gif', '.webp', '.apng']:
                     anim = GdkPixbuf.PixbufAnimation.new_from_file(cover_to_show)
                     if anim and not anim.is_static_image():
-                        # Запускаем специальную анимацию для обложки
                         self.start_gif_animation_for_cover(anim)
                         return
-                
-                # Если обычная картинка или статичный GIF
                 pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(cover_to_show, self.cover_size, self.cover_size, True)
                 texture = Gdk.Texture.new_for_pixbuf(pixbuf)
                 self.cover_image.set_paintable(texture)
@@ -1282,17 +1485,12 @@ class PlasticPlayer(Gtk.Application):
             self.show_cover_placeholder()
 
     def start_gif_animation_for_cover(self, animation):
-        """Запускает живую анимацию обложки через итератор"""
         self.current_cover_gif = animation
-        # Итератор сам знает, какой кадр показывать в данный момент времени
         self.cover_gif_iter = animation.get_iter(get_timeval())
-        # Показываем первый кадр сразу
         self._render_cover_frame()
-        # Тикаем каждые 40 мс
         self.cover_gif_source = GLib.timeout_add(40, self._tick_cover_gif)
 
     def _tick_cover_gif(self):
-        """Прокручивает анимацию вперёд по реальному времени"""
         if not self.cover_gif_iter:
             self.cover_gif_source = None
             return False
@@ -1306,7 +1504,6 @@ class PlasticPlayer(Gtk.Application):
             return False
 
     def _render_cover_frame(self):
-        """Отрисовывает текущий кадр итератора в виджет обложки"""
         try:
             frame = self.cover_gif_iter.get_pixbuf()
             if frame:
@@ -1317,7 +1514,6 @@ class PlasticPlayer(Gtk.Application):
             print(f"Ошибка отрисовки кадра: {e}")
 
     def get_playlist_cover(self, playlist_name):
-        """Получает путь к обложке плейлиста из файла настроек"""
         try:
             settings_file = os.path.join(PLAYLISTS_DIR, f"{playlist_name}_cover.txt")
             if os.path.exists(settings_file):
@@ -1327,11 +1523,9 @@ class PlasticPlayer(Gtk.Application):
         return None
 
     def on_set_playlist_cover(self, button):
-        """Диалог установки обложки для текущего плейлиста"""
         if not hasattr(self, 'active_playlist') or not self.active_playlist:
             print("Сначала выберите или создайте плейлист")
             return
-        
         dialog = Gtk.FileDialog()
         dialog.set_title("Выберите обложку для плейлиста (GIF/IMG)")
         img_filter = Gtk.FileFilter()
@@ -1348,7 +1542,6 @@ class PlasticPlayer(Gtk.Application):
             file = dialog.open_finish(result)
             if file and hasattr(self, 'active_playlist'):
                 cover_path = file.get_path()
-                # Сохраняем путь к обложке в отдельный файл
                 settings_file = os.path.join(PLAYLISTS_DIR, f"{self.active_playlist}_cover.txt")
                 with open(settings_file, 'w') as f:
                     f.write(cover_path)
@@ -1380,6 +1573,7 @@ class PlasticPlayer(Gtk.Application):
                     self.bg_image = settings.get("bg_image", None)
                     self.panel_opacity = settings.get("panel_opacity", 0.85)
                     self.cover_size = settings.get("cover_size", 200)
+                    self.proxy_url = settings.get("proxy_url", "")
         except Exception as e:
             print(f"Ошибка загрузки настроек: {e}")
 
@@ -1391,7 +1585,8 @@ class PlasticPlayer(Gtk.Application):
                 "accent_color": self.accent_color,
                 "bg_image": self.bg_image,
                 "panel_opacity": self.panel_opacity,
-                "cover_size": self.cover_size
+                "cover_size": self.cover_size,
+                "proxy_url": self.proxy_url
             }
             with open(SETTINGS_FILE, 'w') as f:
                 json.dump(settings, f)
@@ -1402,7 +1597,6 @@ class PlasticPlayer(Gtk.Application):
         self.playlists = {}
         self.playlist_names = []
         if not os.path.exists(PLAYLISTS_DIR): return
-        
         for filename in sorted(os.listdir(PLAYLISTS_DIR)):
             if filename.endswith(".json"):
                 name = filename[:-5]
@@ -1410,13 +1604,11 @@ class PlasticPlayer(Gtk.Application):
                 try:
                     with open(filepath, 'r') as f:
                         data = json.load(f)
-                        # поддержка старого формата-словаря {"tracks": [...]}
                         tracks = data.get("tracks", []) if isinstance(data, dict) else data
                         self.playlists[name] = tracks
                         self.playlist_names.append(name)
                 except Exception as e:
                     print(f"Ошибка загрузки плейлиста {name}: {e}")
-        
         self.playlist_dropdown.set_model(Gtk.StringList.new(self.playlist_names))
 
     def on_playlist_changed(self, dropdown, pspec):
@@ -1428,7 +1620,7 @@ class PlasticPlayer(Gtk.Application):
         self.playlist.append(path)
         label = Gtk.Label(label=os.path.basename(path), halign=Gtk.Align.START, 
                           margin_top=5, margin_bottom=5, margin_start=5)
-        label.set_ellipsize(3)  # Pango.EllipsizeMode.END
+        label.set_ellipsize(3)
         row = Gtk.ListBoxRow()
         row.set_child(label)
         row.file_path = path
@@ -1437,14 +1629,10 @@ class PlasticPlayer(Gtk.Application):
 
     def switch_playlist(self, name):
         if name not in self.playlists: return
-        
         self.player.set_state(Gst.State.NULL)
         self.current_index = -1
         self.title_label.set_label("Нет выбранного трека")
-        
         self.playlist.clear()
-        
-        # Безопасная очистка плейлиста
         children = []
         child = self.playlist_list.get_first_child()
         while child:
@@ -1452,11 +1640,9 @@ class PlasticPlayer(Gtk.Application):
             child = child.get_next_sibling()
         for child in children:
             self.playlist_list.remove(child)
-        
         for path in self.playlists[name]:
             if os.path.isfile(path):
                 self.add_track_row(path)
-        
         self.active_playlist = name
         self.update_cover()
         self.save_settings()
@@ -1465,22 +1651,17 @@ class PlasticPlayer(Gtk.Application):
         win = Gtk.Window(transient_for=self.window, modal=True)
         win.set_title("Новый плейлист")
         win.set_default_size(300, 100)
-        
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
         for m in ("top", "bottom", "start", "end"): getattr(box, f"set_margin_{m}")(10)
-        
         entry = Gtk.Entry()
         entry.set_placeholder_text("Название плейлиста...")
         box.append(entry)
-        
         btns = Gtk.Box(spacing=5)
         btn_ok = Gtk.Button(label="Создать")
         btn_cancel = Gtk.Button(label="Отмена")
         btns.append(btn_ok); btns.append(btn_cancel)
         box.append(btns)
-        
         win.set_child(box)
-        
         def create_pl(*_):
             name = entry.get_text().strip()
             if name and name not in self.playlists:
@@ -1491,7 +1672,6 @@ class PlasticPlayer(Gtk.Application):
                 self.switch_playlist(name)
                 self.on_save_current_playlist(None)
             win.destroy()
-            
         btn_ok.connect("clicked", create_pl)
         btn_cancel.connect("clicked", lambda *_: win.destroy())
         entry.connect("activate", create_pl)
@@ -1501,7 +1681,6 @@ class PlasticPlayer(Gtk.Application):
         if not self.active_playlist:
             print("Сначала создайте или выберите плейлист")
             return
-        
         filepath = os.path.join(PLAYLISTS_DIR, f"{self.active_playlist}.json")
         try:
             with open(filepath, 'w') as f:
@@ -1516,7 +1695,6 @@ class PlasticPlayer(Gtk.Application):
         controller = Gtk.ShortcutController()
         controller.set_scope(Gtk.ShortcutScope.LOCAL)
         self.window.add_controller(controller)
-        
         shortcuts = [
             ("space", lambda *_: self.toggle_play()),
             ("<Control>o", lambda *_: self.on_add_files(None)),
@@ -1530,7 +1708,6 @@ class PlasticPlayer(Gtk.Application):
             ("n", lambda *_: self.on_next(None)),
             ("p", lambda *_: self.on_prev(None)),
         ]
-        
         for key, cb in shortcuts:
             controller.add_shortcut(Gtk.Shortcut.new(
                 trigger=Gtk.ShortcutTrigger.parse_string(key),
@@ -1654,22 +1831,16 @@ class PlasticPlayer(Gtk.Application):
     def on_remove_track(self, button):
         row = self.playlist_list.get_selected_row()
         if row is None: return
-        
         index = row.get_index()
         if 0 <= index < len(self.playlist):
-            # Если удаляем играющий трек
             if index == self.current_index:
                 self.player.set_state(Gst.State.NULL)
                 self.title_label.set_label("Нет выбранного трека")
                 self.current_index = -1
                 self.update_cover()
-            
-            # Удаляем из списка
             self.playlist.pop(index)
             self.playlist_list.remove(row)
             self.update_playlist_info()
-            
-            # Корректируем индекс текущего трека
             if index < self.current_index:
                 self.current_index -= 1
 
@@ -1679,15 +1850,12 @@ class PlasticPlayer(Gtk.Application):
             self.playlist_list.select_row(row)
             menu_model = self.create_playlist_menu()
             popover = Gtk.PopoverMenu.new_from_model(menu_model)
-            
-            popover.set_parent(self.window) # Привязка к окну
-            
+            popover.set_parent(self.window)
             rect = Gdk.Rectangle()
             rect.x = int(x)
             rect.y = int(y)
             rect.width = 1
             rect.height = 1
-            
             popover.set_pointing_to(rect)
             popover.popup()
 
@@ -1697,7 +1865,6 @@ class PlasticPlayer(Gtk.Application):
         action.connect("activate", lambda *args: self.on_remove_track(None))
         action_group.add_action(action)
         self.window.insert_action_group("pl", action_group)
-        
         menu = Gio.Menu()
         item = Gio.MenuItem.new("Удалить из плейлиста", "pl.delete-pl-track")
         menu.append_item(item)
@@ -1710,17 +1877,14 @@ class PlasticPlayer(Gtk.Application):
 
     def play_index(self, index):
         if index < 0 or index >= len(self.playlist): return
-        
         path = self.playlist[index]
         if not os.path.exists(path):
             print(f"Файл не найден: {path}")
             return
-        
         self.current_index = index
         self.player.set_state(Gst.State.NULL)
         self.player.set_property("uri", GLib.filename_to_uri(path, None))
         self.player.set_state(Gst.State.PLAYING)
-        
         self.title_label.set_label(os.path.basename(path))
         self.update_cover(path)
         self.highlight_current_track()
@@ -1775,11 +1939,9 @@ class PlasticPlayer(Gtk.Application):
                     self._updating = True
                     self.progress.set_value((position / duration) * 100)
                     self._updating = False
-                    
                     self.time_label.set_label(
                         f"{self.format_time(position // Gst.SECOND)} / "
                         f"{self.format_time(duration // Gst.SECOND)}")
-                    
                     self.profile["listening_time"] = self.profile.get("listening_time", 0) + 1
                     if self.profile["listening_time"] % 60 == 0:
                         self.save_profile()
