@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Plastic Player — музыкальный плеер с кастомными темами, GIF и настройками"""
+"""Plastic Player — музыкальный плеер с темами, GIF-фоном и GIF-обложками плейлистов"""
 
 import gi
 gi.require_version('Gtk', '4.0')
@@ -19,83 +19,85 @@ LIBRARY_FILE = os.path.join(CONFIG_DIR, "library.json")
 PROFILE_FILE = os.path.join(CONFIG_DIR, "profile.json")
 SETTINGS_FILE = os.path.join(CONFIG_DIR, "settings.json")
 
+ANIM_EXT = ('.gif', '.webp', '.apng')
+
+
+def now_timeval():
+    """Текущее время как GLib.TimeVal (совместимо со всеми версиями PyGObject)"""
+    us = GLib.get_real_time()  # микросекунды, int, без deprecated-warning
+    tv = GLib.TimeVal()
+    tv.tv_sec = us // 1_000_000
+    tv.tv_usec = us % 1_000_000
+    return tv
+
 
 def hex_to_rgb(hex_color):
     hex_color = hex_color.lstrip('#')
-    return tuple(int(hex_color[i:i+2], 16) / 255.0 for i in (0, 2, 4))
+    return tuple(int(hex_color[i:i + 2], 16) / 255.0 for i in (0, 2, 4))
+
 
 def rgb_to_hex(r, g, b):
-    return '#{:02x}{:02x}{:02x}'.format(int(r*255), int(g*255), int(b*255))
+    return '#{:02x}{:02x}{:02x}'.format(int(r * 255), int(g * 255), int(b * 255))
+
 
 def generate_theme_css(base_color, theme_type="dark"):
     r, g, b = hex_to_rgb(base_color)
-    dark_r, dark_g, dark_b = max(0, r-0.3), max(0, g-0.3), max(0, b-0.3)
-    light_r, light_g, light_b = min(1, r+0.2), min(1, g+0.2), min(1, b+0.2)
-    highlight_r, highlight_g, highlight_b = min(1, r+0.4), min(1, g+0.4), min(1, b+0.4)
-    
+    dark_hex = rgb_to_hex(max(0, r - 0.3), max(0, g - 0.3), max(0, b - 0.3))
+    light_hex = rgb_to_hex(min(1, r + 0.2), min(1, g + 0.2), min(1, b + 0.2))
+    highlight_hex = rgb_to_hex(min(1, r + 0.4), min(1, g + 0.4), min(1, b + 0.4))
     base_hex = base_color
-    dark_hex = rgb_to_hex(dark_r, dark_g, dark_b)
-    light_hex = rgb_to_hex(light_r, light_g, light_b)
-    highlight_hex = rgb_to_hex(highlight_r, highlight_g, highlight_b)
-    
+
+    transparent_base = """
+    window, notebook, notebook > header, notebook > stack, scrolledwindow,
+    viewport, frame, box, listbox, separator, popover {
+        background-color: transparent;
+    }
+    """
+
     if theme_type == "neon":
         text = light_hex
-        glow = f"0 0 8px {base_hex}40"
-        btn_bg = f"{base_hex}10"
-        btn_hover = f"{base_hex}25"
-        selected_bg = f"{base_hex}20"
-        
         css = f"""
-        window, notebook, notebook > header, notebook > stack, scrolledwindow, viewport, frame, box, listbox, separator, popover {{
-            background-color: transparent;
-        }}
-
+        {transparent_base}
         window {{ background-color: transparent; color: {text}; }}
-        
-        notebook > header > tabs > tab {{ 
-            background-color: rgba(18, 18, 20, 0.8); 
-            color: {text}; border: none; border-radius: 8px 8px 0 0; margin: 0 2px; padding: 8px 16px; 
+        notebook > header > tabs > tab {{
+            background-color: rgba(18, 18, 20, 0.8);
+            color: {text}; border: none; border-radius: 8px 8px 0 0;
+            margin: 0 2px; padding: 8px 16px;
         }}
-        notebook > header > tabs > tab:checked {{ 
-            background-color: {base_hex}30; color: {highlight_hex}; border-bottom: 2px solid {base_hex}; 
+        notebook > header > tabs > tab:checked {{
+            background-color: {base_hex}30; color: {highlight_hex};
+            border-bottom: 2px solid {base_hex};
         }}
         notebook > header > tabs > tab:hover {{ background-color: {base_hex}15; }}
-        
-        .glass-panel {{ 
-            background-color: rgba(18, 18, 20, 0.85); 
-            border-radius: 16px; padding: 10px; border: 1px solid rgba(255,255,255,0.08);
+        .glass-panel {{
+            background-color: rgba(18, 18, 20, 0.85);
+            border-radius: 16px; padding: 10px;
+            border: 1px solid rgba(255,255,255,0.08);
         }}
-        button {{ 
-            background-color: {btn_bg}; border: 1px solid {base_hex}50; border-radius: 6px; 
-            color: {text}; transition: all 0.3s ease; 
+        button {{
+            background-color: {base_hex}10; border: 1px solid {base_hex}50;
+            border-radius: 6px; color: {text};
         }}
-        button:hover {{ background-color: {btn_hover}; border-color: {base_hex}; box-shadow: {glow}; }}
+        button:hover {{ background-color: {base_hex}25; border-color: {base_hex}; }}
         button:active {{ background-color: {base_hex}40; }}
         scale trough {{ background-color: rgba(255,255,255,0.1); border-radius: 4px; min-height: 6px; }}
-        scale highlight {{ background-color: {highlight_hex}; border-radius: 4px; box-shadow: 0 0 6px {base_hex}50; }}
-        listbox row {{ padding: 8px; border-radius: 6px; margin-bottom: 2px; transition: background-color 0.2s; }}
-        listbox row:selected {{ background-color: {selected_bg}; color: {text}; border-left: 3px solid {base_hex}; }}
-        label {{ text-shadow: none; color: {text}; }}
+        scale highlight {{ background-color: {highlight_hex}; border-radius: 4px; }}
+        listbox row {{ padding: 8px; border-radius: 6px; margin-bottom: 2px; }}
+        listbox row:selected {{ background-color: {base_hex}20; color: {text}; border-left: 3px solid {base_hex}; }}
+        label {{ color: {text}; }}
         entry {{ background-color: rgba(255,255,255,0.05); border: 1px solid {base_hex}30; border-radius: 6px; color: {text}; }}
         """
-    
     elif theme_type == "retro":
-        text = "#f4ecd8"
         css = f"""
-        window, notebook, notebook > header, notebook > stack, scrolledwindow, viewport, frame, box, listbox, separator, popover {{
-            background-color: transparent;
-        }}
-
+        {transparent_base}
         window {{ background-color: transparent; color: #5d4037; font-family: 'Courier New', monospace; }}
-        
-        notebook > header > tabs > tab {{ 
-            background-color: rgba(244, 236, 216, 0.9); 
-            color: #5d4037; border: 2px solid #5d4037; border-radius: 0; margin: 0 2px; padding: 8px 16px; 
-            font-family: 'Courier New', monospace;
+        notebook > header > tabs > tab {{
+            background-color: rgba(244, 236, 216, 0.9);
+            color: #5d4037; border: 2px solid #5d4037; border-radius: 0;
+            margin: 0 2px; padding: 8px 16px; font-family: 'Courier New', monospace;
         }}
         notebook > header > tabs > tab:checked {{ background-color: #5d4037; color: #f4ecd8; }}
         notebook > header > tabs > tab:hover {{ background-color: rgba(93, 64, 55, 0.3); }}
-        
         .glass-panel {{ background-color: rgba(244, 236, 216, 0.95); border-radius: 0; border: 2px solid #5d4037; }}
         button {{ background-color: rgba(93, 64, 55, 0.2); border: 2px solid #5d4037; border-radius: 0; font-family: 'Courier New', monospace; color: #5d4037; }}
         button:hover {{ background-color: rgba(93, 64, 55, 0.4); }}
@@ -105,45 +107,113 @@ def generate_theme_css(base_color, theme_type="dark"):
         label {{ color: #5d4037; }}
         entry {{ background-color: rgba(93, 64, 55, 0.1); border: 2px solid #5d4037; border-radius: 0; color: #5d4037; font-family: 'Courier New', monospace; }}
         """
-    
     else:  # dark
         text = "#cdd6f4"
         css = f"""
-        window, notebook, notebook > header, notebook > stack, scrolledwindow, viewport, frame, box, listbox, separator, popover {{
-            background-color: transparent;
-        }}
-
+        {transparent_base}
         window {{ background-color: transparent; color: {text}; }}
-        
-        notebook > header > tabs > tab {{ 
-            background-color: rgba(30, 30, 46, 0.9); 
-            color: {text}; border: none; border-radius: 8px 8px 0 0; margin: 0 2px; padding: 8px 16px; 
+        notebook > header > tabs > tab {{
+            background-color: rgba(30, 30, 46, 0.9);
+            color: {text}; border: none; border-radius: 8px 8px 0 0;
+            margin: 0 2px; padding: 8px 16px;
         }}
-        notebook > header > tabs > tab:checked {{ 
-            background-color: {base_hex}30; color: {highlight_hex}; border-bottom: 2px solid {base_hex}; 
+        notebook > header > tabs > tab:checked {{
+            background-color: {base_hex}30; color: {highlight_hex};
+            border-bottom: 2px solid {base_hex};
         }}
         notebook > header > tabs > tab:hover {{ background-color: {base_hex}15; }}
-        
-        .glass-panel {{ 
-            background-color: rgba(30, 30, 46, 0.95); 
-            border-radius: 16px; padding: 10px; border: 1px solid rgba(255,255,255,0.08);
+        .glass-panel {{
+            background-color: rgba(30, 30, 46, 0.95);
+            border-radius: 16px; padding: 10px;
+            border: 1px solid rgba(255,255,255,0.08);
         }}
-        button {{ 
-            background-color: {dark_hex}30; border: none; border-radius: 8px; 
-            padding: 8px 16px; font-weight: bold; transition: all 0.2s ease; color: {text};
+        button {{
+            background-color: {dark_hex}30; border: none; border-radius: 8px;
+            padding: 8px 16px; font-weight: bold; color: {text};
         }}
-        button:hover {{ background-color: {light_hex}30; transform: scale(1.05); }}
+        button:hover {{ background-color: {light_hex}30; }}
         button:active {{ background-color: {base_hex}40; }}
         scale trough {{ background-color: rgba(255,255,255,0.1); border-radius: 4px; min-height: 6px; }}
         scale highlight {{ background-color: {highlight_hex}; border-radius: 4px; }}
-        listbox row {{ padding: 8px; border-radius: 6px; transition: background-color 0.2s; }}
+        listbox row {{ padding: 8px; border-radius: 6px; }}
         listbox row:selected {{ background-color: {base_hex}40; color: {text}; }}
         label.title {{ font-size: 18px; font-weight: bold; color: {highlight_hex}; }}
         label {{ color: {text}; }}
         entry {{ background-color: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1); border-radius: 6px; color: {text}; }}
         """
-    
     return css
+
+
+class GifAnimator:
+    """Универсальная GIF-анимация для Gtk.Picture через итератор GdkPixbuf.
+    Итератор сам листает кадры методом advance() — ничего собирать не нужно."""
+
+    def __init__(self, picture, size=None):
+        self.picture = picture
+        self.size = size          # (w, h) для масштабирования, None = оригинал
+        self.source_id = None
+        self.anim = None
+        self.it = None
+
+    def stop(self):
+        if self.source_id:
+            GLib.source_remove(self.source_id)
+        self.source_id = None
+        self.anim = None
+        self.it = None
+
+    def show_file(self, path):
+        """Показывает картинку или запускает GIF. True при успехе."""
+        self.stop()
+        try:
+            ext = os.path.splitext(path)[1].lower()
+            if ext in ANIM_EXT:
+                anim = GdkPixbuf.PixbufAnimation.new_from_file(path)
+                if anim and not anim.is_static_image():
+                    self.anim = anim
+                    self.it = anim.get_iter(now_timeval())
+                    self._render()
+                    self.source_id = GLib.timeout_add(40, self._tick)
+                    return True
+                if anim:
+                    self._set_pixbuf(anim.get_static_image())
+                    return True
+            if self.size:
+                pb = GdkPixbuf.Pixbuf.new_from_file_at_scale(
+                    path, self.size[0], self.size[1], True)
+                self._set_pixbuf(pb)
+            else:
+                self.picture.set_paintable(Gdk.Texture.new_from_filename(path))
+            return True
+        except Exception as e:
+            print(f"Не удалось загрузить изображение {path}: {e}")
+            return False
+
+    def _tick(self):
+        if not self.it:
+            self.source_id = None
+            return False
+        try:
+            self.it.advance(now_timeval())
+            self._render()
+            return True
+        except Exception as e:
+            print(f"Ошибка анимации GIF: {e}")
+            self.source_id = None
+            return False
+
+    def _render(self):
+        if self.it:
+            self._set_pixbuf(self.it.get_pixbuf())
+
+    def _set_pixbuf(self, pb):
+        if not pb:
+            return
+        if self.size:
+            scaled = pb.scale_simple(self.size[0], self.size[1],
+                                     GdkPixbuf.InterpType.BILINEAR)
+            pb = scaled or pb
+        self.picture.set_paintable(Gdk.Texture.new_for_pixbuf(pb))
 
 
 class PlasticPlayer(Gtk.Application):
@@ -154,13 +224,14 @@ class PlasticPlayer(Gtk.Application):
         self.volume_element = None
         self.playlist = []
         self.current_index = -1
-        
+
         self.css_provider = Gtk.CssProvider()
+        self.accent_provider = Gtk.CssProvider()
         self.current_theme = "dark"
         self.accent_color = "#89b4fa"
         self.bg_image = None
-        
-        # Библиотека и профиль
+        self.active_playlist = ""
+
         self.library = {}
         self.profile = {
             "username": "User",
@@ -168,19 +239,20 @@ class PlasticPlayer(Gtk.Application):
             "listening_time": 0,
             "created_at": datetime.now().isoformat()
         }
-        
-        # Для анимации GIF фона
-        self.gif_animation_source = None
-        self.current_gif_pixbuf = None
-        
-        # Для анимации обложки плейлиста
-        self.cover_gif_source = None
-        self.current_cover_gif = None
-        
+
+        self.playlists = {}
+        self.playlist_names = []
+
+        # Аниматоры создаются в build_ui, когда виджеты готовы
+        self.bg_animator = None
+        self.cover_animator = None
+
         os.makedirs(PLAYLISTS_DIR, exist_ok=True)
         self.load_settings()
         self.load_library()
         self.load_profile()
+
+    # ==================== ЗАПУСК ====================
 
     def do_activate(self):
         self.window = Gtk.ApplicationWindow(application=self)
@@ -188,7 +260,6 @@ class PlasticPlayer(Gtk.Application):
         self.window.set_default_size(1000, 700)
         self.window.set_resizable(True)
 
-        # Аудио плейер
         self.player = Gst.ElementFactory.make("playbin", "player")
         audio_sink = Gst.ElementFactory.make("autoaudiosink", "audio_sink")
         volume_elem = Gst.ElementFactory.make("volume", "volume_elem")
@@ -197,8 +268,7 @@ class PlasticPlayer(Gtk.Application):
         audio_bin.add(volume_elem)
         audio_bin.add(audio_sink)
         volume_elem.link(audio_sink)
-        sink_pad = volume_elem.get_static_pad("sink")
-        ghost_pad = Gst.GhostPad.new("sink", sink_pad)
+        ghost_pad = Gst.GhostPad.new("sink", volume_elem.get_static_pad("sink"))
         audio_bin.add_pad(ghost_pad)
         self.player.set_property("audio-sink", audio_bin)
         self.volume_element = volume_elem
@@ -212,73 +282,56 @@ class PlasticPlayer(Gtk.Application):
         self.setup_hotkeys()
         self.setup_drag_drop()
         self.load_all_playlists()
-        
-        self.apply_dynamic_theme()
-        self.apply_background()  # Применяем фон при запуске
 
-        if hasattr(self, 'active_playlist') and self.active_playlist and self.active_playlist in self.playlists:
+        self.apply_dynamic_theme()
+        self.apply_background()
+
+        if self.active_playlist and self.active_playlist in self.playlists:
+            idx = self.playlist_names.index(self.active_playlist)
+            self.playlist_dropdown.set_selected(idx)
             self.switch_playlist(self.active_playlist)
 
         self.window.present()
         GLib.timeout_add(500, self.update_progress)
 
+    # ==================== ИНТЕРФЕЙС ====================
+
     def build_ui(self):
-        # Создаем контейнер для фона (лежит под всем интерфейсом)
         self.bg_picture = Gtk.Picture()
         self.bg_picture.set_content_fit(Gtk.ContentFit.COVER)
         self.bg_picture.set_hexpand(True)
         self.bg_picture.set_vexpand(True)
-        
-        # Главный контейнер с вкладками
+        self.bg_animator = GifAnimator(self.bg_picture)
+
         notebook = Gtk.Notebook()
         notebook.set_vexpand(True)
         notebook.set_hexpand(True)
-        
-        # === Вкладка 1: Плеер ===
-        player_page = self.build_player_page()
-        notebook.append_page(player_page, Gtk.Label(label="🎵 Плеер"))
-        
-        # === Вкладка 2: Библиотека ===
-        library_page = self.build_library_page()
-        notebook.append_page(library_page, Gtk.Label(label="📚 Библиотека"))
-        
-        # === Вкладка 3: Профиль ===
-        profile_page = self.build_profile_page()
-        notebook.append_page(profile_page, Gtk.Label(label="👤 Профиль"))
-        
-        # === Вкладка 4: Настройки ===
-        settings_page = self.build_settings_page()
-        notebook.append_page(settings_page, Gtk.Label(label="⚙️ Настройки"))
-        
-        # Накладываем интерфейс поверх фона через Overlay
+        notebook.append_page(self.build_player_page(), Gtk.Label(label="🎵 Плеер"))
+        notebook.append_page(self.build_library_page(), Gtk.Label(label="📚 Библиотека"))
+        notebook.append_page(self.build_profile_page(), Gtk.Label(label="👤 Профиль"))
+        notebook.append_page(self.build_settings_page(), Gtk.Label(label="⚙️ Настройки"))
+
         overlay = Gtk.Overlay()
         overlay.set_child(self.bg_picture)
         overlay.add_overlay(notebook)
-        
         self.window.set_child(overlay)
 
     def build_player_page(self):
-        """Создаёт страницу плеера с адаптивной версткой"""
         main_scroll = Gtk.ScrolledWindow()
         main_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        
+
         main_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=20)
-        main_box.set_margin_top(20)
-        main_box.set_margin_bottom(20)
-        main_box.set_margin_start(20)
-        main_box.set_margin_end(20)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(main_box, f"set_margin_{m}")(20)
         main_box.set_vexpand(True)
         main_box.set_hexpand(True)
 
-        # === ЛЕВАЯ ПАНЕЛЬ ===
+        # --- Левая панель ---
         playlist_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
         playlist_box.set_size_request(280, -1)
         playlist_box.add_css_class("glass-panel")
 
-        # Переключатель плейлистов
-        self.playlist_names = []
-        pl_string_list = Gtk.StringList.new([])
-        self.playlist_dropdown = Gtk.DropDown.new(pl_string_list, None)
+        self.playlist_dropdown = Gtk.DropDown.new(Gtk.StringList.new([]), None)
         self.playlist_dropdown.connect("notify::selected-item", self.on_playlist_changed)
         playlist_box.append(self.playlist_dropdown)
 
@@ -286,56 +339,58 @@ class PlasticPlayer(Gtk.Application):
         btn_new_pl.connect("clicked", self.on_new_playlist)
         playlist_box.append(btn_new_pl)
 
-        # Кнопка установки обложки плейлиста
         pl_cover_btn = Gtk.Button(label="🖼️ Обложка плейлиста")
         pl_cover_btn.connect("clicked", self.on_set_playlist_cover)
         playlist_box.append(pl_cover_btn)
 
-        playlist_header = Gtk.Label(label="📋 Треки")
-        playlist_header.set_halign(Gtk.Align.START)
-        playlist_box.append(playlist_header)
+        pl_cover_clear = Gtk.Button(label="✖ Убрать обложку")
+        pl_cover_clear.connect("clicked", self.on_clear_playlist_cover)
+        playlist_box.append(pl_cover_clear)
+
+        header = Gtk.Label(label="📋 Треки")
+        header.set_halign(Gtk.Align.START)
+        playlist_box.append(header)
 
         self.playlist_list = Gtk.ListBox()
         self.playlist_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.playlist_list.connect("row-activated", self.on_track_activated)
-
         scroll = Gtk.ScrolledWindow()
         scroll.set_child(self.playlist_list)
         scroll.set_vexpand(True)
         playlist_box.append(scroll)
 
-        btn_box1 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        row1 = Gtk.Box(spacing=5)
         add_btn = Gtk.Button(label="➕ Треки")
         add_btn.connect("clicked", self.on_add_files)
-        btn_box1.append(add_btn)
+        row1.append(add_btn)
         m3u_btn = Gtk.Button(label="📂 M3U")
         m3u_btn.connect("clicked", self.on_open_m3u)
-        btn_box1.append(m3u_btn)
-        playlist_box.append(btn_box1)
+        row1.append(m3u_btn)
+        playlist_box.append(row1)
 
-        btn_box2 = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+        row2 = Gtk.Box(spacing=5)
         remove_btn = Gtk.Button(label="🗑 Удалить")
         remove_btn.connect("clicked", self.on_remove_track)
-        btn_box2.append(remove_btn)
+        row2.append(remove_btn)
         save_btn = Gtk.Button(label="💾 Сохранить")
         save_btn.connect("clicked", self.on_save_current_playlist)
-        btn_box2.append(save_btn)
-        playlist_box.append(btn_box2)
+        row2.append(save_btn)
+        playlist_box.append(row2)
 
         main_box.append(playlist_box)
 
-        # === ПРАВАЯ ПАНЕЛЬ ===
+        # --- Правая панель ---
         control_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         control_box.set_hexpand(True)
         control_box.set_vexpand(True)
         control_box.add_css_class("glass-panel")
 
-        # ОБЛОЖКА ТРЕКА / ПЛЕЙЛИСТА
         self.cover_image = Gtk.Picture()
         self.cover_image.set_size_request(200, 200)
         self.cover_image.set_halign(Gtk.Align.CENTER)
         self.cover_image.set_valign(Gtk.Align.CENTER)
         self.cover_image.set_content_fit(Gtk.ContentFit.COVER)
+        self.cover_animator = GifAnimator(self.cover_image, size=(200, 200))
         self.show_cover_placeholder()
         control_box.append(self.cover_image)
 
@@ -354,32 +409,21 @@ class PlasticPlayer(Gtk.Application):
         self.time_label.set_halign(Gtk.Align.CENTER)
         control_box.append(self.time_label)
 
-        controls = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        controls = Gtk.Box(spacing=10)
         controls.set_halign(Gtk.Align.CENTER)
-        controls.set_margin_top(5)
-        self.prev_btn = Gtk.Button(label="⏮")
-        self.prev_btn.connect("clicked", self.on_prev)
-        controls.append(self.prev_btn)
-        self.play_btn = Gtk.Button(label="▶")
-        self.play_btn.connect("clicked", self.on_play)
-        controls.append(self.play_btn)
-        self.pause_btn = Gtk.Button(label="⏸")
-        self.pause_btn.connect("clicked", self.on_pause)
-        controls.append(self.pause_btn)
-        self.stop_btn = Gtk.Button(label="⏹")
-        self.stop_btn.connect("clicked", self.on_stop)
-        controls.append(self.stop_btn)
-        self.next_btn = Gtk.Button(label="⏭")
-        self.next_btn.connect("clicked", self.on_next)
-        controls.append(self.next_btn)
+        for label, cb in (("⏮", self.on_prev), ("▶", self.on_play),
+                          ("⏸", self.on_pause), ("⏹", self.on_stop),
+                          ("⏭", self.on_next)):
+            b = Gtk.Button(label=label)
+            b.connect("clicked", cb)
+            controls.append(b)
         control_box.append(controls)
 
-        vol_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        vol_box = Gtk.Box(spacing=10)
         vol_box.set_halign(Gtk.Align.CENTER)
         vol_box.append(Gtk.Label(label="Громкость:"))
         self.volume_scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, 0.0, 2.0, 0.05)
         self.volume_scale.set_value(1.0)
-        self.volume_scale.set_hexpand(False)
         self.volume_scale.set_size_request(150, -1)
         self.volume_scale.set_can_focus(False)
         self.volume_scale.connect("value-changed", self.on_volume_changed)
@@ -395,166 +439,137 @@ class PlasticPlayer(Gtk.Application):
         return main_scroll
 
     def build_library_page(self):
-        """Создаёт страницу библиотеки"""
         lib_scroll = Gtk.ScrolledWindow()
         lib_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        
+
         lib_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        lib_box.set_margin_top(20)
-        lib_box.set_margin_bottom(20)
-        lib_box.set_margin_start(20)
-        lib_box.set_margin_end(20)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(lib_box, f"set_margin_{m}")(20)
         lib_box.add_css_class("glass-panel")
-        
+
         header = Gtk.Label(label="📚 Моя библиотека")
         header.add_css_class("title")
         header.set_halign(Gtk.Align.START)
         lib_box.append(header)
-        
-        search_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=5)
+
+        search_box = Gtk.Box(spacing=5)
         self.lib_search = Gtk.Entry()
         self.lib_search.set_placeholder_text("Поиск треков...")
         self.lib_search.set_hexpand(True)
         self.lib_search.connect("changed", self.on_library_search)
         search_box.append(self.lib_search)
-        
-        add_to_lib_btn = Gtk.Button(label="➕ Добавить файлы")
-        add_to_lib_btn.connect("clicked", self.on_add_to_library)
-        search_box.append(add_to_lib_btn)
+        add_btn = Gtk.Button(label="➕ Добавить файлы")
+        add_btn.connect("clicked", self.on_add_to_library)
+        search_box.append(add_btn)
         lib_box.append(search_box)
-        
+
         self.library_list = Gtk.ListBox()
         self.library_list.set_selection_mode(Gtk.SelectionMode.SINGLE)
         self.library_list.connect("row-activated", self.on_library_track_activated)
-        
-        lib_inner_scroll = Gtk.ScrolledWindow()
-        lib_inner_scroll.set_child(self.library_list)
-        lib_inner_scroll.set_vexpand(True)
-        lib_box.append(lib_inner_scroll)
-        
+        inner = Gtk.ScrolledWindow()
+        inner.set_child(self.library_list)
+        inner.set_vexpand(True)
+        lib_box.append(inner)
+
         self.library_info = Gtk.Label(label="Треков в библиотеке: 0")
         self.library_info.set_halign(Gtk.Align.CENTER)
         lib_box.append(self.library_info)
-        
+
         self.refresh_library_view()
         lib_scroll.set_child(lib_box)
         return lib_scroll
-    
+
     def build_profile_page(self):
-        """Создаёт страницу профиля"""
-        profile_scroll = Gtk.ScrolledWindow()
-        profile_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        
-        profile_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=15)
-        profile_box.set_margin_top(20)
-        profile_box.set_margin_bottom(20)
-        profile_box.set_margin_start(20)
-        profile_box.set_margin_end(20)
-        profile_box.add_css_class("glass-panel")
-        
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=15)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{m}")(20)
+        box.add_css_class("glass-panel")
+
         header = Gtk.Label(label="👤 Мой профиль")
         header.add_css_class("title")
         header.set_halign(Gtk.Align.START)
-        profile_box.append(header)
-        
-        name_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        box.append(header)
+
+        name_box = Gtk.Box(spacing=10)
         name_box.append(Gtk.Label(label="Имя:"))
         self.username_entry = Gtk.Entry()
         self.username_entry.set_text(self.profile.get("username", "User"))
         self.username_entry.set_hexpand(True)
         self.username_entry.connect("changed", self.on_username_changed)
         name_box.append(self.username_entry)
-        profile_box.append(name_box)
-        
-        stats_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        
-        total_plays = self.profile.get("total_plays", 0)
-        listening_time = self.profile.get("listening_time", 0)
-        hours = listening_time // 3600
-        minutes = (listening_time % 3600) // 60
-        
-        stats = [
-            f"🎵 Всего прослушиваний: {total_plays}",
-            f"⏱️ Время прослушивания: {hours}ч {minutes}мин",
-            f"📅 Дата регистрации: {self.profile.get('created_at', 'N/A')[:10]}",
-            f"🎶 Треков в библиотеке: {len(self.library)}"
-        ]
-        
-        for stat in stats:
-            label = Gtk.Label(label=stat)
-            label.set_halign(Gtk.Align.START)
-            stats_box.append(label)
-        
-        profile_box.append(stats_box)
-        
+        box.append(name_box)
+
+        self.stats_labels = []
+        for _ in range(4):
+            lbl = Gtk.Label()
+            lbl.set_halign(Gtk.Align.START)
+            box.append(lbl)
+            self.stats_labels.append(lbl)
+        self.refresh_stats_view()
+
         reset_btn = Gtk.Button(label="🔄 Сбросить статистику")
         reset_btn.connect("clicked", self.on_reset_stats)
-        profile_box.append(reset_btn)
-        
-        profile_scroll.set_child(profile_box)
-        return profile_scroll
+        box.append(reset_btn)
+
+        scroll.set_child(box)
+        return scroll
 
     def build_settings_page(self):
-        """Создаёт страницу настроек"""
-        settings_scroll = Gtk.ScrolledWindow()
-        settings_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        
-        settings_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=15)
-        settings_box.set_margin_top(20)
-        settings_box.set_margin_bottom(20)
-        settings_box.set_margin_start(20)
-        settings_box.set_margin_end(20)
-        settings_box.add_css_class("glass-panel")
-        
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=15)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{m}")(20)
+        box.add_css_class("glass-panel")
+
         header = Gtk.Label(label="⚙️ Настройки интерфейса")
         header.add_css_class("title")
         header.set_halign(Gtk.Align.START)
-        settings_box.append(header)
-        
-        # Выбор акцентного цвета
-        accent_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        box.append(header)
+
+        accent_box = Gtk.Box(spacing=10)
         accent_box.append(Gtk.Label(label="✨ Акцентный цвет:"))
         self.accent_btn = Gtk.Button()
+        self.accent_btn.add_css_class("accent-button")
         self.update_accent_button_color()
         self.accent_btn.connect("clicked", self.on_choose_accent_color)
         accent_box.append(self.accent_btn)
-        settings_box.append(accent_box)
-        
-        # Переключатель тем
-        theme_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+        box.append(accent_box)
+
+        theme_box = Gtk.Box(spacing=10)
         theme_box.append(Gtk.Label(label="🎨 Тема оформления:"))
-        themes_list = ["dark", "neon", "retro"]
-        string_list = Gtk.StringList.new(themes_list)
-        self.theme_dropdown = Gtk.DropDown.new(string_list, None)
-        idx = themes_list.index(self.current_theme) if self.current_theme in themes_list else 0
-        self.theme_dropdown.set_selected(idx)
+        themes = ["dark", "neon", "retro"]
+        self.theme_dropdown = Gtk.DropDown.new(Gtk.StringList.new(themes), None)
+        self.theme_dropdown.set_selected(
+            themes.index(self.current_theme) if self.current_theme in themes else 0)
         self.theme_dropdown.connect("notify::selected-item", self.on_theme_dropdown_changed)
         theme_box.append(self.theme_dropdown)
-        settings_box.append(theme_box)
-        
-        # Кнопка выбора фона
-        bg_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        bg_box.append(Gtk.Label(label="🖼️ Фоновое изображение (GIF/IMG):"))
+        box.append(theme_box)
+
+        bg_box = Gtk.Box(spacing=10)
+        bg_box.append(Gtk.Label(label="🖼️ Фон (GIF/IMG):"))
         bg_btn = Gtk.Button(label="Выбрать файл")
         bg_btn.connect("clicked", self.on_choose_bg)
         bg_box.append(bg_btn)
-        settings_box.append(bg_box)
-        
-        # Информация о текущем фоне
+        box.append(bg_box)
+
         self.bg_info_label = Gtk.Label(label="Фон не установлен")
         self.bg_info_label.set_halign(Gtk.Align.START)
-        settings_box.append(self.bg_info_label)
-        
-        # Кнопка сброса фона
-        reset_bg_btn = Gtk.Button(label="🗑️ Убрать фон")
-        reset_bg_btn.connect("clicked", self.on_reset_bg)
-        settings_box.append(reset_bg_btn)
-        
-        settings_scroll.set_child(settings_box)
-        return settings_scroll
+        box.append(self.bg_info_label)
 
-    # ========== БИБЛИОТЕКА ==========
-    
+        reset_bg = Gtk.Button(label="🗑️ Убрать фон")
+        reset_bg.connect("clicked", self.on_reset_bg)
+        box.append(reset_bg)
+
+        scroll.set_child(box)
+        return scroll
+
+    # ==================== БИБЛИОТЕКА ====================
+
     def load_library(self):
         try:
             if os.path.exists(LIBRARY_FILE):
@@ -563,14 +578,14 @@ class PlasticPlayer(Gtk.Application):
         except Exception as e:
             print(f"Ошибка загрузки библиотеки: {e}")
             self.library = {}
-    
+
     def save_library(self):
         try:
             with open(LIBRARY_FILE, 'w') as f:
                 json.dump(self.library, f, ensure_ascii=False, indent=2)
         except Exception as e:
             print(f"Ошибка сохранения библиотеки: {e}")
-    
+
     def add_to_library(self, track_path):
         if track_path not in self.library:
             self.library[track_path] = {
@@ -579,156 +594,135 @@ class PlasticPlayer(Gtk.Application):
                 "added_at": datetime.now().isoformat()
             }
             self.save_library()
-            self.refresh_library_view()
-    
+            if hasattr(self, 'library_list'):
+                self.refresh_library_view()
+
     def refresh_library_view(self):
         while self.library_list.get_first_child():
-            child = self.library_list.get_first_child()
-            self.library_list.remove(child)
-        
+            self.library_list.remove(self.library_list.get_first_child())
+        query = self.lib_search.get_text().lower() if hasattr(self, 'lib_search') else ""
+        shown = 0
         for path, info in sorted(self.library.items()):
-            if os.path.isfile(path):
-                filename = os.path.basename(path)
-                plays = info.get("plays", 0)
-                label_text = f"{filename} ({plays} просл.)"
-                
-                label = Gtk.Label(
-                    label=label_text,
-                    halign=Gtk.Align.START,
-                    margin_top=5, margin_bottom=5, margin_start=5
-                )
-                row = Gtk.ListBoxRow()
-                row.set_child(label)
-                row.file_path = path
-                self.library_list.append(row)
-        
-        self.library_info.set_label(f"Треков в библиотеке: {len(self.library)}")
-    
+            if not os.path.isfile(path):
+                continue
+            name = os.path.basename(path)
+            if query and query not in name.lower():
+                continue
+            label = Gtk.Label(label=f"{name} ({info.get('plays', 0)} просл.)",
+                              halign=Gtk.Align.START,
+                              margin_top=5, margin_bottom=5, margin_start=5)
+            row = Gtk.ListBoxRow()
+            row.set_child(label)
+            row.file_path = path
+            self.library_list.append(row)
+            shown += 1
+        self.library_info.set_label(f"Треков в библиотеке: {shown}")
+
     def on_library_search(self, entry):
-        query = entry.get_text().lower()
-        
-        while self.library_list.get_first_child():
-            child = self.library_list.get_first_child()
-            self.library_list.remove(child)
-        
-        for path, info in self.library.items():
-            if os.path.isfile(path):
-                filename = os.path.basename(path).lower()
-                if query in filename:
-                    plays = info.get("plays", 0)
-                    label_text = f"{os.path.basename(path)} ({plays} просл.)"
-                    
-                    label = Gtk.Label(
-                        label=label_text,
-                        halign=Gtk.Align.START,
-                        margin_top=5, margin_bottom=5, margin_start=5
-                    )
-                    row = Gtk.ListBoxRow()
-                    row.set_child(label)
-                    row.file_path = path
-                    self.library_list.append(row)
-    
+        self.refresh_library_view()
+
     def on_library_track_activated(self, listbox, row):
         path = row.file_path
         if os.path.isfile(path):
             if path not in self.playlist:
-                self.playlist.append(path)
-                label = Gtk.Label(
-                    label=os.path.basename(path),
-                    halign=Gtk.Align.START,
-                    margin_top=5, margin_bottom=5, margin_start=5
-                )
-                new_row = Gtk.ListBoxRow()
-                new_row.set_child(label)
-                new_row.file_path = path
-                self.playlist_list.append(new_row)
-                self.update_playlist_info()
-            
-            index = self.playlist.index(path)
-            self.play_index(index)
-    
+                self.add_track_row(path)
+            self.play_index(self.playlist.index(path))
+
     def on_add_to_library(self, button):
         dialog = Gtk.FileDialog()
         dialog.set_title("Добавить в библиотеку")
-        audio_filter = Gtk.FileFilter()
-        audio_filter.set_name("Аудио файлы")
-        audio_filter.add_mime_type("audio/*")
-        dialog.set_default_filter(audio_filter)
+        flt = Gtk.FileFilter()
+        flt.set_name("Аудио файлы")
+        flt.add_mime_type("audio/*")
+        dialog.set_default_filter(flt)
         dialog.open_multiple(self.window, None, self.on_library_files_selected)
-    
+
     def on_library_files_selected(self, dialog, result):
         try:
             files = dialog.open_multiple_finish(result)
-            if files:
-                added = 0
-                for file in files:
-                    path = file.get_path()
-                    if path and os.path.isfile(path):
-                        self.add_to_library(path)
-                        added += 1
-                print(f"✅ Добавлено {added} треков в библиотеку")
-        except Exception as e:
-            print(f"Ошибка при добавлении файлов: {e}")
+            added = 0
+            for file in files or []:
+                path = file.get_path()
+                if path and os.path.isfile(path):
+                    self.add_to_library(path)
+                    added += 1
+            self.refresh_library_view()
+            print(f"✅ Добавлено {added} треков в библиотеку")
+        except Exception:
+            pass  # диалог закрыт пользователем
 
-    # ========== ПРОФИЛЬ ==========
-    
+    # ==================== ПРОФИЛЬ ====================
+
     def load_profile(self):
         try:
             if os.path.exists(PROFILE_FILE):
                 with open(PROFILE_FILE, 'r') as f:
-                    self.profile = json.load(f)
+                    self.profile.update(json.load(f))
         except Exception as e:
             print(f"Ошибка загрузки профиля: {e}")
-    
+
     def save_profile(self):
         try:
             with open(PROFILE_FILE, 'w') as f:
                 json.dump(self.profile, f, ensure_ascii=False, indent=2)
         except Exception as e:
             print(f"Ошибка сохранения профиля: {e}")
-    
+
+    def refresh_stats_view(self):
+        t = self.profile.get("listening_time", 0)
+        stats = [
+            f"🎵 Всего прослушиваний: {self.profile.get('total_plays', 0)}",
+            f"⏱️ Время прослушивания: {t // 3600}ч {(t % 3600) // 60}мин",
+            f"📅 Дата регистрации: {self.profile.get('created_at', 'N/A')[:10]}",
+            f"🎶 Треков в библиотеке: {len(self.library)}"
+        ]
+        for lbl, text in zip(self.stats_labels, stats):
+            lbl.set_label(text)
+
     def update_play_stats(self, track_path):
+        self.add_to_library(track_path)
         if track_path in self.library:
             self.library[track_path]["plays"] = self.library[track_path].get("plays", 0) + 1
             self.library[track_path]["last_played"] = datetime.now().isoformat()
             self.save_library()
-        
         self.profile["total_plays"] = self.profile.get("total_plays", 0) + 1
         self.save_profile()
-        
         if hasattr(self, 'library_list'):
             self.refresh_library_view()
-    
+        if hasattr(self, 'stats_labels'):
+            self.refresh_stats_view()
+
     def on_username_changed(self, entry):
         self.profile["username"] = entry.get_text()
         self.save_profile()
-    
+
     def on_reset_stats(self, button):
         self.profile["total_plays"] = 0
         self.profile["listening_time"] = 0
         self.save_profile()
-        
         for path in self.library:
             self.library[path]["plays"] = 0
             self.library[path]["last_played"] = None
         self.save_library()
-        
         self.refresh_library_view()
+        self.refresh_stats_view()
         print("✅ Статистика сброшена")
 
-    # ========== НАСТРОЙКИ И ТЕМЫ ==========
+    # ==================== ФОН И ТЕМЫ ====================
+
+    def image_dialog(self, title, callback):
+        dialog = Gtk.FileDialog()
+        dialog.set_title(title)
+        flt = Gtk.FileFilter()
+        flt.set_name("Изображения и GIF")
+        flt.add_mime_type("image/*")
+        for pat in ("*.gif", "*.webp", "*.apng", "*.png", "*.jpg", "*.jpeg"):
+            flt.add_pattern(pat)
+        dialog.set_default_filter(flt)
+        dialog.open(self.window, None, callback)
 
     def on_choose_bg(self, button):
-        dialog = Gtk.FileDialog()
-        dialog.set_title("Выберите фоновое изображение или GIF")
-        img_filter = Gtk.FileFilter()
-        img_filter.set_name("Изображения и GIF")
-        img_filter.add_mime_type("image/*")
-        img_filter.add_pattern("*.gif")
-        img_filter.add_pattern("*.webp")
-        img_filter.add_pattern("*.apng")
-        dialog.set_default_filter(img_filter)
-        dialog.open(self.window, None, self.on_bg_selected)
+        self.image_dialog("Выберите фон (GIF/IMG)", self.on_bg_selected)
 
     def on_bg_selected(self, dialog, result):
         try:
@@ -736,117 +730,57 @@ class PlasticPlayer(Gtk.Application):
             if file:
                 self.bg_image = file.get_path()
                 self.apply_background()
-                self.apply_dynamic_theme()
                 self.save_settings()
-                self.bg_info_label.set_label(f"Текущий фон: {os.path.basename(self.bg_image)}")
                 print(f"✅ Фон установлен: {os.path.basename(self.bg_image)}")
-        except GLib.Error as e:
-            if "Dismissed by user" not in str(e):
-                print(f"Ошибка выбора фона: {e}")
-        except Exception as e:
-            print(f"Ошибка выбора фона: {e}")
+        except Exception:
+            pass  # диалог закрыт
 
     def on_reset_bg(self, button):
         self.bg_image = None
         self.apply_background()
-        self.apply_dynamic_theme()
         self.save_settings()
         print("✅ Фон сброшен")
 
-    def get_theme_bg_color(self):
-        colors = {"dark": "#1e1e2e", "neon": "#121214", "retro": "#f4ecd8"}
-        return colors.get(self.current_theme, "#1e1e2e")
-
     def set_solid_background(self):
-        """Сплошная заливка цветом темы (когда фоновая картинка не задана)"""
-        color_hex = self.get_theme_bg_color().lstrip('#')
+        colors = {"dark": "#1e1e2e", "neon": "#121214", "retro": "#f4ecd8"}
+        color_hex = colors.get(self.current_theme, "#1e1e2e").lstrip('#')
         pixel = (int(color_hex, 16) << 8) | 0xFF
         pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, 8, 8)
         pixbuf.fill(pixel)
         self.bg_picture.set_paintable(Gdk.Texture.new_for_pixbuf(pixbuf))
 
     def apply_background(self):
-        """Применяет фоновое изображение/GIF (или сплошную заливку темы)"""
-        # Останавливаем предыдущую анимацию фона
-        if self.gif_animation_source:
-            GLib.source_remove(self.gif_animation_source)
-            self.gif_animation_source = None
-            self.current_gif_pixbuf = None
-
+        self.bg_animator.stop()
         if not self.bg_image or not os.path.exists(self.bg_image):
             self.set_solid_background()
             if hasattr(self, 'bg_info_label'):
-                self.bg_info_label.set_label("Фон не установлен (сплошная заливка темы)")
+                self.bg_info_label.set_label("Фон не установлен (заливка цветом темы)")
             return
-
-        if hasattr(self, 'bg_info_label'):
-            self.bg_info_label.set_label(f"Текущий фон: {os.path.basename(self.bg_image)}")
-
-        try:
-            ext = os.path.splitext(self.bg_image)[1].lower()
-            if ext in ['.gif', '.webp', '.apng']:
-                # Загружаем как анимацию
-                self.current_gif_pixbuf = GdkPixbuf.PixbufAnimation.new_from_file(self.bg_image)
-                if self.current_gif_pixbuf and self.current_gif_pixbuf.is_static_image():
-                    static_pixbuf = self.current_gif_pixbuf.get_static_image()
-                    texture = Gdk.Texture.new_for_pixbuf(static_pixbuf)
-                    self.bg_picture.set_paintable(texture)
-                    return
-
-                # Запускаем таймер для обновления кадров
-                self.gif_animation_source = GLib.timeout_add(
-                    40,  # ~25 FPS
-                    self.update_gif_frame,
-                    self.bg_picture
-                )
-            else:
-                texture = Gdk.Texture.new_from_filename(self.bg_image)
-                self.bg_picture.set_paintable(texture)
-        except Exception as e:
-            print(f"Ошибка установки фона: {e}")
+        if self.bg_animator.show_file(self.bg_image):
+            if hasattr(self, 'bg_info_label'):
+                self.bg_info_label.set_label(f"Текущий фон: {os.path.basename(self.bg_image)}")
+        else:
             self.set_solid_background()
 
-    def update_gif_frame(self, picture_widget):
-        """Обновляет кадр анимации GIF (фон)"""
-        if not self.current_gif_pixbuf:
-            self.gif_animation_source = None
-            return False
-
-        try:
-            # ВАЖНО: get_iter() требует GLib.TimeVal, а не int.
-            # Передаём "сейчас": так как тикаем каждые 40 мс, кадры идут по порядку.
-            iter_obj = self.current_gif_pixbuf.get_iter(GLib.get_current_time())
-            if iter_obj:
-                frame_pixbuf = iter_obj.get_pixbuf()
-                if frame_pixbuf:
-                    texture = Gdk.Texture.new_for_pixbuf(frame_pixbuf)
-                    picture_widget.set_paintable(texture)
-            return True
-        except Exception as e:
-            print(f"Ошибка обновления кадра GIF: {e}")
-            self.gif_animation_source = None
-            return False
-
     def update_accent_button_color(self):
-        provider = Gtk.CssProvider()
-        css = f"button {{ background-color: {self.accent_color}; border-radius: 50%; min-width: 24px; min-height: 24px; }}"
-        provider.load_from_data(css.encode())
-        display = Gdk.Display.get_default()
-        Gtk.StyleContext.add_provider_for_display(display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-
-    def apply_dynamic_theme(self):
-        css_string = generate_theme_css(self.accent_color, self.current_theme)
-        self.css_provider.load_from_data(css_string.encode())
+        css = (f".accent-button {{ background-color: {self.accent_color}; "
+               f"border-radius: 50%; min-width: 24px; min-height: 24px; }}")
+        self.accent_provider.load_from_data(css.encode())
         display = Gdk.Display.get_default()
         Gtk.StyleContext.add_provider_for_display(
-            display, 
-            self.css_provider, 
-            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION
-        )
+            display, self.accent_provider,
+            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+
+    def apply_dynamic_theme(self):
+        css = generate_theme_css(self.accent_color, self.current_theme)
+        self.css_provider.load_from_data(css.encode())
+        display = Gdk.Display.get_default()
+        Gtk.StyleContext.add_provider_for_display(
+            display, self.css_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
 
     def on_theme_dropdown_changed(self, dropdown, pspec):
-        selected = dropdown.get_selected()
         themes = ["dark", "neon", "retro"]
+        selected = dropdown.get_selected()
         if 0 <= selected < len(themes):
             self.current_theme = themes[selected]
             self.apply_dynamic_theme()
@@ -864,205 +798,143 @@ class PlasticPlayer(Gtk.Application):
         try:
             rgba = dialog.choose_rgba_finish(result)
             if rgba:
-                new_color = "#{:02x}{:02x}{:02x}".format(
-                    int(rgba.red * 255), 
-                    int(rgba.green * 255), 
-                    int(rgba.blue * 255)
-                )
-                self.accent_color = new_color
+                self.accent_color = "#{:02x}{:02x}{:02x}".format(
+                    int(rgba.red * 255), int(rgba.green * 255), int(rgba.blue * 255))
                 self.update_accent_button_color()
                 self.apply_dynamic_theme()
                 self.save_settings()
-        except Exception as e:
-            print(f"Ошибка выбора цвета: {e}")
+        except Exception:
+            pass  # диалог закрыт
 
-    # ========== ОБЛОЖКИ ПЛЕЙЛИСТОВ И ТРЕКОВ ==========
+    # ==================== ОБЛОЖКИ ====================
 
     def show_cover_placeholder(self):
+        self.cover_animator.stop()
         pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, True, 8, 200, 200)
         pixbuf.fill(0x404040FF)
-        texture = Gdk.Texture.new_for_pixbuf(pixbuf)
-        self.cover_image.set_paintable(texture)
+        self.cover_image.set_paintable(Gdk.Texture.new_for_pixbuf(pixbuf))
 
     def update_cover(self, track_path=None):
-        """Обновляет обложку: либо трек, либо плейлист"""
-        # Останавливаем предыдущую анимацию если была
-        if self.cover_gif_source:
-            GLib.source_remove(self.cover_gif_source)
-            self.cover_gif_source = None
-            self.current_cover_gif = None
-
-        cover_to_show = None
-        
-        # 1. Приоритет у обложки плейлиста
-        if hasattr(self, 'active_playlist') and self.active_playlist:
+        self.cover_animator.stop()
+        cover = None
+        if self.active_playlist:
             pl_cover = self.get_playlist_cover(self.active_playlist)
             if pl_cover and os.path.exists(pl_cover):
-                cover_to_show = pl_cover
-
-        # 2. Если нет обложки плейлиста, ищем обложку трека
-        if not cover_to_show and track_path:
-            cover_to_show = self.find_cover_for_track(track_path)
-
-        # 3. Отображаем найденное или заглушку
-        if cover_to_show:
-            try:
-                ext = os.path.splitext(cover_to_show)[1].lower()
-                # Проверяем, является ли файл анимированным
-                if ext in ['.gif', '.webp', '.apng']:
-                    anim = GdkPixbuf.PixbufAnimation.new_from_file(cover_to_show)
-                    if anim and not anim.is_static_image():
-                        # Запускаем специальную анимацию для обложки
-                        self.start_gif_animation_for_cover(anim)
-                        return
-                
-                # Если обычная картинка или статичный GIF
-                pixbuf = GdkPixbuf.Pixbuf.new_from_file_at_scale(cover_to_show, 200, 200, True)
-                texture = Gdk.Texture.new_for_pixbuf(pixbuf)
-                self.cover_image.set_paintable(texture)
-            except Exception as e:
-                print(f"Ошибка загрузки обложки {cover_to_show}: {e}")
-                self.show_cover_placeholder()
-        else:
-            self.show_cover_placeholder()
-
-    def start_gif_animation_for_cover(self, animation):
-        """Запускает цикл обновления кадров для обложки плеера"""
-        self.current_cover_gif = animation
-        
-        # Обновляем каждые 40мс (~25 FPS)
-        self.cover_gif_source = GLib.timeout_add(
-            40, 
-            self.update_cover_gif_frame, 
-            self.cover_image
-        )
-
-    def update_cover_gif_frame(self, picture_widget):
-        """Обновляет текущий кадр анимации обложки"""
-        if not self.current_cover_gif:
-            self.cover_gif_source = None
-            return False
-
-        try:
-            iter_obj = self.current_cover_gif.get_iter(GLib.get_current_time())
-            if iter_obj:
-                frame_pixbuf = iter_obj.get_pixbuf()
-                if frame_pixbuf:
-                    # Масштабируем под размер виджета
-                    scaled = frame_pixbuf.scale_simple(200, 200, GdkPixbuf.InterpType.BILINEAR)
-                    if scaled:
-                        texture = Gdk.Texture.new_for_pixbuf(scaled)
-                        picture_widget.set_paintable(texture)
-            return True  # Продолжаем анимацию
-        except Exception as e:
-            print(f"Ошибка кадра обложки: {e}")
-            self.cover_gif_source = None
-            return False  # Останавливаем при ошибке
+                cover = pl_cover
+        if not cover and track_path:
+            cover = self.find_cover_for_track(track_path)
+        if cover and self.cover_animator.show_file(cover):
+            return
+        self.show_cover_placeholder()
 
     def get_playlist_cover(self, playlist_name):
-        """Получает путь к обложке плейлиста из настроек"""
         try:
-            settings_file = os.path.join(PLAYLISTS_DIR, f"{playlist_name}_cover.txt")
-            if os.path.exists(settings_file):
-                with open(settings_file, 'r') as f:
+            path = os.path.join(PLAYLISTS_DIR, f"{playlist_name}_cover.txt")
+            if os.path.exists(path):
+                with open(path, 'r') as f:
                     return f.read().strip()
         except Exception:
             pass
         return None
 
     def on_set_playlist_cover(self, button):
-        """Установка обложки для текущего плейлиста"""
-        if not hasattr(self, 'active_playlist') or not self.active_playlist:
+        if not self.active_playlist:
             print("Сначала выберите или создайте плейлист")
             return
-            
-        dialog = Gtk.FileDialog()
-        dialog.set_title("Выберите обложку для плейлиста (GIF/IMG)")
-        img_filter = Gtk.FileFilter()
-        img_filter.set_name("Изображения и GIF")
-        img_filter.add_mime_type("image/*")
-        img_filter.add_pattern("*.gif")
-        img_filter.add_pattern("*.webp")
-        img_filter.add_pattern("*.apng")
-        dialog.set_default_filter(img_filter)
-        dialog.open(self.window, None, self.on_playlist_cover_selected)
+        self.image_dialog("Обложка плейлиста (GIF/IMG)", self.on_playlist_cover_selected)
 
     def on_playlist_cover_selected(self, dialog, result):
         try:
             file = dialog.open_finish(result)
-            if file and hasattr(self, 'active_playlist'):
-                cover_path = file.get_path()
-                settings_file = os.path.join(PLAYLISTS_DIR, f"{self.active_playlist}_cover.txt")
-                with open(settings_file, 'w') as f:
-                    f.write(cover_path)
+            if file and self.active_playlist:
+                path = os.path.join(PLAYLISTS_DIR, f"{self.active_playlist}_cover.txt")
+                with open(path, 'w') as f:
+                    f.write(file.get_path())
                 self.update_cover()
                 print(f"✅ Обложка плейлиста '{self.active_playlist}' установлена")
-        except Exception as e:
-            print(f"Ошибка установки обложки плейлиста: {e}")
+        except Exception:
+            pass  # диалог закрыт
+
+    def on_clear_playlist_cover(self, button):
+        if not self.active_playlist:
+            return
+        path = os.path.join(PLAYLISTS_DIR, f"{self.active_playlist}_cover.txt")
+        if os.path.exists(path):
+            os.remove(path)
+        self.update_cover()
+        print("✅ Обложка плейлиста удалена")
 
     def find_cover_for_track(self, track_path):
         folder = os.path.dirname(track_path)
-        if not folder: return None
-        cover_names = ["cover.jpg", "cover.png", "folder.jpg", "folder.png",
-                       "front.jpg", "front.png", "Cover.jpg", "Cover.png",
-                       "Folder.jpg", "Folder.png", "Front.jpg", "Front.png",
-                       "COVER.jpg", "COVER.png", "cover.gif", "folder.gif"]
-        for name in cover_names:
+        if not folder:
+            return None
+        for name in ("cover.jpg", "cover.png", "folder.jpg", "folder.png",
+                     "front.jpg", "front.png", "Cover.jpg", "Cover.png",
+                     "Folder.jpg", "Folder.png", "Front.jpg", "Front.png",
+                     "COVER.jpg", "COVER.png", "cover.gif", "folder.gif"):
             path = os.path.join(folder, name)
-            if os.path.isfile(path): return path
+            if os.path.isfile(path):
+                return path
         return None
 
-    # ========== УПРАВЛЕНИЕ ПЛЕЙЛИСТАМИ ==========
+    # ==================== НАСТРОЙКИ / ПЛЕЙЛИСТЫ ====================
 
     def load_settings(self):
         try:
             if os.path.exists(SETTINGS_FILE):
                 with open(SETTINGS_FILE, 'r') as f:
-                    settings = json.load(f)
-                    self.active_playlist = settings.get("active_playlist", "")
-                    self.current_theme = settings.get("theme", "dark")
-                    self.accent_color = settings.get("accent_color", "#89b4fa")
-                    self.bg_image = settings.get("bg_image", None)
+                    s = json.load(f)
+                    self.active_playlist = s.get("active_playlist", "")
+                    self.current_theme = s.get("theme", "dark")
+                    self.accent_color = s.get("accent_color", "#89b4fa")
+                    self.bg_image = s.get("bg_image", None)
         except Exception as e:
             print(f"Ошибка загрузки настроек: {e}")
 
     def save_settings(self):
         try:
-            settings = {
-                "active_playlist": self.active_playlist,
-                "theme": self.current_theme,
-                "accent_color": self.accent_color,
-                "bg_image": self.bg_image
-            }
             with open(SETTINGS_FILE, 'w') as f:
-                json.dump(settings, f)
+                json.dump({
+                    "active_playlist": self.active_playlist,
+                    "theme": self.current_theme,
+                    "accent_color": self.accent_color,
+                    "bg_image": self.bg_image
+                }, f, ensure_ascii=False, indent=2)
         except Exception as e:
             print(f"Ошибка сохранения настроек: {e}")
 
     def load_all_playlists(self):
         self.playlists = {}
         self.playlist_names = []
-        if not os.path.exists(PLAYLISTS_DIR):
-            return
         for filename in sorted(os.listdir(PLAYLISTS_DIR)):
             if filename.endswith(".json"):
                 name = filename[:-5]
-                filepath = os.path.join(PLAYLISTS_DIR, filename)
                 try:
-                    with open(filepath, 'r') as f:
-                        tracks = json.load(f)
+                    with open(os.path.join(PLAYLISTS_DIR, filename), 'r') as f:
+                        data = json.load(f)
+                        # поддержка старого формата-словаря {"tracks": [...]}
+                        tracks = data.get("tracks", []) if isinstance(data, dict) else data
                         self.playlists[name] = tracks
                         self.playlist_names.append(name)
                 except Exception as e:
                     print(f"Ошибка загрузки плейлиста {name}: {e}")
-        model = Gtk.StringList.new(self.playlist_names)
-        self.playlist_dropdown.set_model(model)
+        self.playlist_dropdown.set_model(Gtk.StringList.new(self.playlist_names))
 
     def on_playlist_changed(self, dropdown, pspec):
         selected = dropdown.get_selected()
         if 0 <= selected < len(self.playlist_names):
-            name = self.playlist_names[selected]
-            self.switch_playlist(name)
+            self.switch_playlist(self.playlist_names[selected])
+
+    def add_track_row(self, path):
+        self.playlist.append(path)
+        label = Gtk.Label(label=os.path.basename(path), halign=Gtk.Align.START,
+                          margin_top=5, margin_bottom=5, margin_start=5)
+        label.set_ellipsize(3)  # Pango.EllipsizeMode.END
+        row = Gtk.ListBoxRow()
+        row.set_child(label)
+        row.file_path = path
+        self.playlist_list.append(row)
+        self.update_playlist_info()
 
     def switch_playlist(self, name):
         if name not in self.playlists:
@@ -1072,23 +944,12 @@ class PlasticPlayer(Gtk.Application):
         self.title_label.set_label("Нет выбранного трека")
         self.playlist.clear()
         while self.playlist_list.get_first_child():
-            child = self.playlist_list.get_first_child()
-            self.playlist_list.remove(child)
+            self.playlist_list.remove(self.playlist_list.get_first_child())
         for path in self.playlists[name]:
             if os.path.isfile(path):
-                self.playlist.append(path)
-                label = Gtk.Label(
-                    label=os.path.basename(path),
-                    halign=Gtk.Align.START,
-                    margin_top=5, margin_bottom=5, margin_start=5
-                )
-                row = Gtk.ListBoxRow()
-                row.set_child(label)
-                row.file_path = path
-                self.playlist_list.append(row)
+                self.add_track_row(path)
         self.active_playlist = name
-        self.update_playlist_info()
-        self.update_cover()  # Обновляем обложку плейлиста
+        self.update_cover()
         self.save_settings()
 
     def on_new_playlist(self, button):
@@ -1096,10 +957,8 @@ class PlasticPlayer(Gtk.Application):
         win.set_title("Новый плейлист")
         win.set_default_size(300, 100)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        box.set_margin_top(10)
-        box.set_margin_bottom(10)
-        box.set_margin_start(10)
-        box.set_margin_end(10)
+        for m in ("top", "bottom", "start", "end"):
+            getattr(box, f"set_margin_{m}")(10)
         entry = Gtk.Entry()
         entry.set_placeholder_text("Название плейлиста...")
         box.append(entry)
@@ -1110,20 +969,20 @@ class PlasticPlayer(Gtk.Application):
         btns.append(btn_cancel)
         box.append(btns)
         win.set_child(box)
+
         def create_pl(*_):
             name = entry.get_text().strip()
             if name and name not in self.playlists:
                 self.playlists[name] = []
                 self.playlist_names.append(name)
-                model = Gtk.StringList.new(self.playlist_names)
-                self.playlist_dropdown.set_model(model)
+                self.playlist_dropdown.set_model(Gtk.StringList.new(self.playlist_names))
                 self.playlist_dropdown.set_selected(len(self.playlist_names) - 1)
                 self.switch_playlist(name)
+                self.on_save_current_playlist(None)
             win.destroy()
-        def cancel(*_):
-            win.destroy()
+
         btn_ok.connect("clicked", create_pl)
-        btn_cancel.connect("clicked", cancel)
+        btn_cancel.connect("clicked", lambda *_: win.destroy())
         entry.connect("activate", create_pl)
         win.present()
 
@@ -1135,11 +994,12 @@ class PlasticPlayer(Gtk.Application):
         try:
             with open(filepath, 'w') as f:
                 json.dump(self.playlist, f, ensure_ascii=False, indent=2)
+            self.playlists[self.active_playlist] = list(self.playlist)
             print(f"Плейлист '{self.active_playlist}' сохранён ({len(self.playlist)} треков)")
         except Exception as e:
             print(f"Ошибка сохранения: {e}")
 
-    # ========== ГОРЯЧИЕ КЛАВИШИ ==========
+    # ==================== ГОРЯЧИЕ КЛАВИШИ ====================
 
     def setup_hotkeys(self):
         controller = Gtk.ShortcutController()
@@ -1158,22 +1018,19 @@ class PlasticPlayer(Gtk.Application):
             ("n", lambda *_: self.on_next(None)),
             ("p", lambda *_: self.on_prev(None)),
         ]
-        for key, callback in shortcuts:
-            shortcut = Gtk.Shortcut.new(
+        for key, cb in shortcuts:
+            controller.add_shortcut(Gtk.Shortcut.new(
                 trigger=Gtk.ShortcutTrigger.parse_string(key),
-                action=Gtk.CallbackAction.new(callback)
-            )
-            controller.add_shortcut(shortcut)
+                action=Gtk.CallbackAction.new(cb)))
 
     def toggle_play(self):
         state = self.player.get_state(0)[1]
         if state == Gst.State.PLAYING:
             self.player.set_state(Gst.State.PAUSED)
+        elif self.playlist and self.current_index == -1:
+            self.play_index(0)
         else:
-            if self.playlist and self.current_index == -1:
-                self.play_index(0)
-            else:
-                self.player.set_state(Gst.State.PLAYING)
+            self.player.set_state(Gst.State.PLAYING)
 
     def seek_forward(self):
         try:
@@ -1181,14 +1038,16 @@ class PlasticPlayer(Gtk.Application):
             position = self.player.query_position(Gst.Format.TIME)[1]
             new_pos = min(position + 10 * Gst.SECOND, duration)
             self.player.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH, new_pos)
-        except Exception: pass
+        except Exception:
+            pass
 
     def seek_backward(self):
         try:
             position = self.player.query_position(Gst.Format.TIME)[1]
             new_pos = max(position - 10 * Gst.SECOND, 0)
             self.player.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH, new_pos)
-        except Exception: pass
+        except Exception:
+            pass
 
     def change_volume(self, delta):
         if self.volume_element:
@@ -1199,7 +1058,7 @@ class PlasticPlayer(Gtk.Application):
             self.volume_scale.set_value(new_vol)
             self._volume_changing = False
 
-    # ========== DRAG & DROP ==========
+    # ==================== DRAG & DROP ====================
 
     def setup_drag_drop(self):
         drop_target = Gtk.DropTarget.new(Gdk.FileList, Gdk.DragAction.COPY)
@@ -1208,133 +1067,102 @@ class PlasticPlayer(Gtk.Application):
 
     def on_file_drop(self, target, value, x, y):
         try:
-            file_list = value
             added = 0
-            for gfile in file_list:
+            for gfile in value:
                 path = gfile.get_path()
                 if path and os.path.isfile(path) and path not in self.playlist:
                     ext = os.path.splitext(path)[1].lower()
-                    if ext in ['.mp3', '.flac', '.ogg', '.wav', '.m4a', '.opus']:
-                        self.playlist.append(path)
-                        label = Gtk.Label(
-                            label=os.path.basename(path),
-                            halign=Gtk.Align.START,
-                            margin_top=5, margin_bottom=5, margin_start=5
-                        )
-                        row = Gtk.ListBoxRow()
-                        row.set_child(label)
-                        row.file_path = path
-                        self.playlist_list.append(row)
-                        added += 1
+                    if ext in ('.mp3', '.flac', '.ogg', '.wav', '.m4a', '.opus'):
+                        self.add_track_row(path)
                         self.add_to_library(path)
-                        
-            if added > 0:
-                self.update_playlist_info()
-                if self.current_index == -1 and self.playlist:
-                    first_new = len(self.playlist) - added
-                    self.play_index(first_new)
+                        added += 1
+            if added and self.current_index == -1:
+                self.play_index(len(self.playlist) - added)
         except Exception as e:
             print(f"Ошибка при перетаскивании: {e}")
 
-    # ========== ПЛЕЙЛИСТ И M3U ==========
+    # ==================== ФАЙЛЫ И M3U ====================
 
     def on_add_files(self, button):
         dialog = Gtk.FileDialog()
         dialog.set_title("Добавить аудиофайлы")
-        audio_filter = Gtk.FileFilter()
-        audio_filter.set_name("Аудио файлы")
-        audio_filter.add_mime_type("audio/*")
-        dialog.set_default_filter(audio_filter)
+        flt = Gtk.FileFilter()
+        flt.set_name("Аудио файлы")
+        flt.add_mime_type("audio/*")
+        dialog.set_default_filter(flt)
         dialog.open_multiple(self.window, None, self.on_files_selected)
+
+    def on_files_selected(self, dialog, result):
+        try:
+            files = dialog.open_multiple_finish(result)
+            for file in files or []:
+                path = file.get_path()
+                if path and path not in self.playlist:
+                    self.add_track_row(path)
+                    self.add_to_library(path)
+            if self.current_index == -1 and self.playlist:
+                self.play_index(0)
+        except Exception:
+            pass  # диалог закрыт
 
     def on_open_m3u(self, button):
         dialog = Gtk.FileDialog()
         dialog.set_title("Открыть плейлист M3U")
-        m3u_filter = Gtk.FileFilter()
-        m3u_filter.set_name("Плейлисты M3U (*.m3u, *.m3u8)")
-        m3u_filter.add_pattern("*.m3u")
-        m3u_filter.add_pattern("*.m3u8")
-        dialog.set_default_filter(m3u_filter)
+        flt = Gtk.FileFilter()
+        flt.set_name("Плейлисты M3U (*.m3u, *.m3u8)")
+        flt.add_pattern("*.m3u")
+        flt.add_pattern("*.m3u8")
+        dialog.set_default_filter(flt)
         dialog.open(self.window, None, self.on_m3u_selected)
 
     def on_m3u_selected(self, dialog, result):
         try:
             file = dialog.open_finish(result)
             if file:
-                m3u_path = file.get_path()
-                added_count = self.parse_m3u(m3u_path)
-                if added_count > 0:
-                    self.update_playlist_info()
-                    if self.current_index == -1 and self.playlist:
-                        first_new_index = len(self.playlist) - added_count
-                        self.play_index(first_new_index)
-                else:
+                added = self.parse_m3u(file.get_path())
+                if added and self.current_index == -1 and self.playlist:
+                    self.play_index(len(self.playlist) - added)
+                elif not added:
                     print("В плейлисте не найдено доступных локальных треков.")
-        except Exception as e:
-            print(f"Ошибка при открытии плейлиста: {e}")
+        except Exception:
+            pass  # диалог закрыт
 
     def parse_m3u(self, m3u_path):
         m3u_dir = os.path.dirname(m3u_path)
-        added_count = 0
+        added = 0
         try:
             with open(m3u_path, 'r', encoding='utf-8', errors='ignore') as f:
                 for line in f:
                     line = line.strip()
-                    if not line or line.startswith('#'): continue
-                    track_path = line if os.path.isabs(line) else os.path.join(m3u_dir, line)
-                    if os.path.isfile(track_path) and track_path not in self.playlist:
-                        self.playlist.append(track_path)
-                        label = Gtk.Label(label=os.path.basename(track_path),
-                                          halign=Gtk.Align.START,
-                                          margin_top=5, margin_bottom=5, margin_start=5)
-                        row = Gtk.ListBoxRow()
-                        row.set_child(label)
-                        row.file_path = track_path
-                        self.playlist_list.append(row)
-                        added_count += 1
-                        self.add_to_library(track_path)
+                    if not line or line.startswith('#'):
+                        continue
+                    path = line if os.path.isabs(line) else os.path.join(m3u_dir, line)
+                    if os.path.isfile(path) and path not in self.playlist:
+                        self.add_track_row(path)
+                        self.add_to_library(path)
+                        added += 1
         except Exception as e:
             print(f"Ошибка чтения файла {m3u_path}: {e}")
-        return added_count
-
-    def on_files_selected(self, dialog, result):
-        try:
-            files = dialog.open_multiple_finish(result)
-            if files:
-                for file in files:
-                    path = file.get_path()
-                    if path and path not in self.playlist:
-                        self.playlist.append(path)
-                        label = Gtk.Label(label=os.path.basename(path),
-                                          halign=Gtk.Align.START,
-                                          margin_top=5, margin_bottom=5, margin_start=5)
-                        row = Gtk.ListBoxRow()
-                        row.set_child(label)
-                        row.file_path = path
-                        self.playlist_list.append(row)
-                        self.add_to_library(path)
-                        
-                self.update_playlist_info()
-                if self.current_index == -1 and self.playlist:
-                    self.play_index(0)
-        except Exception as e:
-            print(f"Ошибка при выборе файлов: {e}")
+        return added
 
     def on_remove_track(self, button):
         row = self.playlist_list.get_selected_row()
-        if row is None: return
+        if row is None:
+            return
         index = row.get_index()
         if 0 <= index < len(self.playlist):
             if index == self.current_index:
                 self.player.set_state(Gst.State.NULL)
                 self.title_label.set_label("Нет выбранного трека")
                 self.current_index = -1
-                self.show_cover_placeholder()
+                self.update_cover()
             self.playlist.pop(index)
             self.playlist_list.remove(row)
             self.update_playlist_info()
             if index < self.current_index:
                 self.current_index -= 1
+
+    # ==================== ВОСПРОИЗВЕДЕНИЕ ====================
 
     def on_track_activated(self, listbox, row):
         index = row.get_index()
@@ -1342,30 +1170,28 @@ class PlasticPlayer(Gtk.Application):
             self.play_index(index)
 
     def play_index(self, index):
-        if index < 0 or index >= len(self.playlist): return
-        self.current_index = index
+        if index < 0 or index >= len(self.playlist):
+            return
         path = self.playlist[index]
         if not os.path.exists(path):
             print(f"Файл не найден: {path}")
             return
+        self.current_index = index
         self.player.set_state(Gst.State.NULL)
-        uri = GLib.filename_to_uri(path, None)
-        self.player.set_property("uri", uri)
+        self.player.set_property("uri", GLib.filename_to_uri(path, None))
         self.player.set_state(Gst.State.PLAYING)
         self.title_label.set_label(os.path.basename(path))
-        self.update_cover(path)  # Обновляем обложку трека
+        self.update_cover(path)
         self.highlight_current_track()
         self.update_play_stats(path)
 
     def highlight_current_track(self):
         row = self.playlist_list.get_row_at_index(self.current_index)
-        if row: self.playlist_list.select_row(row)
+        if row:
+            self.playlist_list.select_row(row)
 
     def update_playlist_info(self):
-        count = len(self.playlist)
-        self.playlist_info.set_label(f"Треков: {count}")
-
-    # ========== УПРАВЛЕНИЕ ВОСПРОИЗВЕДЕНИЕМ ==========
+        self.playlist_info.set_label(f"Треков: {len(self.playlist)}")
 
     def on_play(self, button):
         if self.playlist and self.current_index == -1:
@@ -1382,19 +1208,24 @@ class PlasticPlayer(Gtk.Application):
         self.time_label.set_label("0:00 / 0:00")
 
     def on_prev(self, button):
-        if not self.playlist: return
+        if not self.playlist:
+            return
         new_index = self.current_index - 1
-        if new_index < 0: new_index = len(self.playlist) - 1
+        if new_index < 0:
+            new_index = len(self.playlist) - 1
         self.play_index(new_index)
 
     def on_next(self, button):
-        if not self.playlist: return
+        if not self.playlist:
+            return
         new_index = self.current_index + 1
-        if new_index >= len(self.playlist): new_index = 0
+        if new_index >= len(self.playlist):
+            new_index = 0
         self.play_index(new_index)
 
     def on_volume_changed(self, scale):
-        if self._volume_changing: return
+        if self._volume_changing:
+            return
         if self.volume_element:
             self.volume_element.set_property("volume", scale.get_value())
 
@@ -1402,53 +1233,45 @@ class PlasticPlayer(Gtk.Application):
         state = self.player.get_state(0)[1]
         if state == Gst.State.PLAYING:
             try:
-                position = self.player.query_position(Gst.Format.TIME)[1]
-                duration = self.player.query_duration(Gst.Format.TIME)[1]
-                if duration > 0:
-                    progress = (position / duration) * 100
+                ok_p, position = self.player.query_position(Gst.Format.TIME)
+                ok_d, duration = self.player.query_duration(Gst.Format.TIME)
+                if ok_p and ok_d and duration > 0:
                     self._updating = True
-                    self.progress.set_value(progress)
+                    self.progress.set_value((position / duration) * 100)
                     self._updating = False
-                    pos_sec = position // Gst.SECOND
-                    dur_sec = duration // Gst.SECOND
                     self.time_label.set_label(
-                        f"{self.format_time(pos_sec)} / {self.format_time(dur_sec)}"
-                    )
-                    
+                        f"{self.format_time(position // Gst.SECOND)} / "
+                        f"{self.format_time(duration // Gst.SECOND)}")
                     self.profile["listening_time"] = self.profile.get("listening_time", 0) + 1
                     if self.profile["listening_time"] % 60 == 0:
                         self.save_profile()
-            except Exception: pass
+                        if hasattr(self, 'stats_labels'):
+                            self.refresh_stats_view()
+            except Exception:
+                pass
         return True
 
     def format_time(self, seconds):
-        mins = seconds // 60
-        secs = seconds % 60
-        return f"{mins}:{secs:02d}"
+        return f"{seconds // 60}:{seconds % 60:02d}"
 
     def on_progress_changed(self, scale):
-        if self._updating: return
+        if self._updating:
+            return
         try:
-            duration = self.player.query_duration(Gst.Format.TIME)[1]
-            if duration > 0:
-                value = scale.get_value()
-                new_pos = int((value / 100) * duration)
+            ok, duration = self.player.query_duration(Gst.Format.TIME)
+            if ok and duration > 0:
+                new_pos = int((scale.get_value() / 100) * duration)
                 self.player.seek_simple(Gst.Format.TIME, Gst.SeekFlags.FLUSH, new_pos)
-        except Exception: pass
+        except Exception:
+            pass
 
     def on_eos(self, bus, message):
-        if self.playlist and self.current_index >= 0:
-            next_index = self.current_index + 1
-            if next_index < len(self.playlist):
-                self.play_index(next_index)
-            else:
-                self.player.set_state(Gst.State.NULL)
-                self.progress.set_value(0)
-                self.title_label.set_label("Плейлист завершён")
-                self.show_cover_placeholder()
+        if self.playlist and 0 <= self.current_index < len(self.playlist) - 1:
+            self.play_index(self.current_index + 1)
         else:
             self.player.set_state(Gst.State.NULL)
             self.progress.set_value(0)
+            self.title_label.set_label("Плейлист завершён")
 
     def on_error(self, bus, message):
         err, debug = message.parse_error()

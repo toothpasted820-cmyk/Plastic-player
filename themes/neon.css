@@ -1,0 +1,53 @@
+/* themes/neon.css - Мягкая версия */
+window {
+    background-color: #121214; /* Тёплый тёмно-серый вместо #000 */
+    color: #a5d6ff;            /* Приглушённый голубой вместо #00ffcc */
+}
+
+button {
+    background-color: rgba(165, 214, 255, 0.05);
+    border: 1px solid rgba(165, 214, 255, 0.3);
+    border-radius: 6px;
+    color: #a5d6ff;
+    transition: all 0.3s ease;
+}
+
+button:hover {
+    background-color: rgba(165, 214, 255, 0.15);
+    border-color: #a5d6ff;
+    box-shadow: 0 0 12px rgba(165, 214, 255, 0.2); /* Очень мягкое свечение */
+}
+
+button:active {
+    background-color: rgba(165, 214, 255, 0.25);
+}
+
+scale trough {
+    background-color: #2a2a2e;
+    border-radius: 4px;
+    min-height: 6px;
+}
+
+scale highlight {
+    background-color: #7eb8da; /* Пастельный акцент */
+    border-radius: 4px;
+    box-shadow: 0 0 6px rgba(126, 184, 218, 0.3);
+}
+
+listbox row {
+    padding: 8px;
+    border-radius: 6px;
+    margin-bottom: 2px;
+    transition: background-color 0.2s;
+}
+
+listbox row:selected {
+    background-color: rgba(165, 214, 255, 0.15);
+    color: #a5d6ff;
+    border-left: 3px solid #a5d6ff; /* Акцент слева вместо фона */
+}
+
+/* Убираем резкие тени у текста */
+label {
+    text-shadow: none;
+}
