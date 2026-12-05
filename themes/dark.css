@@ -1,0 +1,13 @@
+/* Dark Theme */
+window { background-color: #1e1e2e; color: #cdd6f4; }
+button { 
+    background-color: #313244; border: none; border-radius: 8px; 
+    padding: 8px 16px; font-weight: bold; transition: all 0.2s ease; 
+}
+button:hover { background-color: #45475a; transform: scale(1.05); }
+button:active { background-color: #585b70; }
+scale trough { background-color: #313244; border-radius: 4px; min-height: 6px; }
+scale highlight { background-color: #89b4fa; border-radius: 4px; }
+listbox row { padding: 8px; border-radius: 6px; transition: background-color 0.2s; }
+listbox row:selected { background-color: #89b4fa; color: #1e1e2e; }
+label.title { font-size: 18px; font-weight: bold; color: #cba6f7; }
